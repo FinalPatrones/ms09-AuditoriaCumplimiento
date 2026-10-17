@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Python · Django |
 | Almacenamiento | db06 Elasticsearch (`auditoria-*`) · db01 PostgreSQL (`bd_cumplimiento`) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -70,6 +70,19 @@ Una plataforma de inversión debe poder demostrar ante un regulador qué pasó c
 ## Pendientes
 
 - **PV-07:** tiempo de retención legal del histórico.
+
+## Ejecución local
+
+Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la app `auditoria`.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py test        # pruebas
+python manage.py runserver   # levanta el servicio en http://localhost:8000
+```
+
+Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
 
 ## Referencias
 
