@@ -127,3 +127,52 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# db06 Elasticsearch — registro de auditoría append-only (S5-03), índices auditoria-AAAA.MM.
+# En la VPS ELASTICSEARCH_* llegan en ms09.datos.env (rol bases_datos de inf05) con el
+# usuario ms09, que solo puede crear documentos (no editarlos ni borrarlos).
+ELASTICSEARCH_URL = os.environ.get('ELASTICSEARCH_URL', 'http://localhost:9200')
+ELASTICSEARCH_USUARIO = os.environ.get('ELASTICSEARCH_USER', '')
+ELASTICSEARCH_CLAVE = os.environ.get('ELASTICSEARCH_PASSWORD', '')
+ELASTICSEARCH_TIMEOUT_SEGUNDOS = float(os.environ.get('ELASTICSEARCH_TIMEOUT_SEGUNDOS', '10'))
+AUDITORIA_PREFIJO_INDICE = os.environ.get('AUDITORIA_PREFIJO_INDICE', 'auditoria')
+
+
+# inf02 RabbitMQ — vhost /soporte, cola ms09.eventos con binding "#" (todos los eventos).
+# RABBITMQ_URL_SOPORTE llega en ms09.datos.env (rol bases_datos de inf05), ya formada.
+# En local, sin esa variable, se arma desde sus partes.
+_rabbit = {
+    clave: os.environ.get(variable, defecto)
+    for clave, variable, defecto in (
+        ('esquema', 'RABBITMQ_SCHEME', 'amqp'), ('usuario', 'RABBITMQ_USER', 'ms09'),
+        ('clave', 'RABBITMQ_PASSWORD', ''), ('host', 'RABBITMQ_HOST', 'localhost'),
+        ('puerto', 'RABBITMQ_PORT', '5672'), ('vhost', 'RABBITMQ_VHOST', 'soporte'),
+    )
+}
+RABBITMQ_URL = os.environ.get('RABBITMQ_URL_SOPORTE') or (
+    f"{_rabbit['esquema']}://{_rabbit['usuario']}:{_rabbit['clave']}@{_rabbit['host']}:{_rabbit['puerto']}"
+    f"/%2F{_rabbit['vhost']}"
+)
+RABBITMQ_COLA = os.environ.get('RABBITMQ_COLA', 'ms09.eventos')
+# 1 a propósito: la cadena registra los eventos en el orden de la cola, también al reintentar.
+RABBITMQ_PREFETCH = int(os.environ.get('RABBITMQ_PREFETCH', '1'))
+
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'simple': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'},
+    },
+    'handlers': {
+        'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'},
+    },
+    'root': {'handlers': ['consola'], 'level': os.environ.get('LOG_LEVEL', 'INFO')},
+    'loggers': {
+        'pika': {'level': 'WARNING'},
+        'elastic_transport': {'level': 'WARNING'},
+    },
+}

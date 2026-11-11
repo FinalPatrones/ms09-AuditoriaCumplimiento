@@ -10,7 +10,8 @@
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| GET | `/auditoria/eventos` | JWT · legal/cumplimiento | Búsqueda con filtros (usuario, fechas, tipo, activo). |
+| GET | `/auditoria/eventos?limite&antes` | JWT · `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-03):** registros del más reciente al más antiguo, paginados por secuencia. Los filtros (usuario, fechas, tipo, activo) llegan en S6-06. |
+| GET | `/auditoria/cadena/verificacion` | JWT · `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-03):** verifica el encadenamiento por hash de todo el registro. |
 | GET | `/auditoria/ordenes/{id}/traza` | JWT · legal/cumplimiento | Trazabilidad completa de una orden. |
 | GET | `/auditoria/usuarios/{id}/actividad?dias=30` | JWT · legal/cumplimiento | Actividad del usuario y métricas frente al promedio. |
 | POST | `/auditoria/reportes` | JWT · legal/cumplimiento | Genera un reporte de auditoría. |

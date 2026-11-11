@@ -1,2 +1,6 @@
 Django==6.1.2
 gunicorn>=23
+# db06 Elasticsearch: el cliente debe ser de la misma versión mayor que el servidor (9.x).
+elasticsearch>=9.5,<10
+# inf02 RabbitMQ (consumidor de /soporte).
+pika>=1.3

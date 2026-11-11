@@ -1,3 +1,1 @@
-from django.contrib import admin
-
-# Register your models here.
+# Sin modelos registrados en el admin de Django (ver models.py).

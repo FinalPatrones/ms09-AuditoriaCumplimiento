@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Python · Django |
 | Almacenamiento | db06 Elasticsearch (`auditoria-*`) · db01 PostgreSQL (`bd_cumplimiento`) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Estado | Registro inmutable de eventos en db06 con encadenamiento por hash y su verificación (S5-03, 10 nov). Pendiente: filtros y traza de orden (S6-06), reglas de anomalías e investigaciones |
 
 ## Qué hace
 
@@ -37,7 +37,7 @@ Una plataforma de inversión debe poder demostrar ante un regulador qué pasó c
 - pandas y NumPy para comparar a un usuario contra el promedio en ventanas de tiempo; scikit-learn queda disponible si se pasa de reglas a modelos.
 - Consumidor de RabbitMQ en el vhost `/soporte`.
 
-**Registro encadenado:** cada evento se guarda como documento nuevo (nunca se actualiza ni se borra) con `hash = H(contenido + hash_anterior)`. Una manipulación rompe la cadena y es detectable.
+**Registro encadenado (S5-03, implementado):** cada evento se guarda como documento nuevo (nunca se actualiza ni se borra) con `hash = SHA-256(json_canonico(contenido) + hash_anterior)`. Una manipulación rompe la cadena y es detectable. Detalle en [Registro de auditoría](#registro-de-auditoría-s5-03).
 
 **Reglas como plugins:** cada regla de anomalía es un módulo independiente que se registra en el motor y se parametriza desde `/admin/reglas-anomalia`. Una regla nueva se agrega sin tocar el núcleo.
 
@@ -71,18 +71,72 @@ Una plataforma de inversión debe poder demostrar ante un regulador qué pasó c
 
 - **PV-07:** tiempo de retención legal del histórico.
 
+## Registro de auditoría (S5-03)
+
+```
+inf02 /soporte ── ms09.eventos (binding #) ──▶ ms09-consumidor ──create──▶ db06 auditoria-AAAA.MM
+                                                                              │
+     frontend UI-OFC-02 ◀── GET /auditoria/eventos · /auditoria/cadena/verificacion ── ms09 (web)
+```
+
+- **Consumidor** (`python manage.py consumir_eventos`, contenedor `ms09-consumidor` en inf04): lee todos los eventos de negocio de `/soporte` (los de `/critico` llegan por el Shovel). Hace `ack` solo después de que Elasticsearch confirmó la escritura. Sobre inválido o documento rechazado por el mapeo → DLQ; db06 caída → se reencola y se reintenta. Prefetch 1 para registrar en el orden de la cola. **Un solo consumidor**: es el único escritor de la cadena.
+- **Documento** (`_id` = `eventId`, índice mensual por `ocurridoEn`): `secuencia`, `eventId`, `tipo`, `productor`, `version`, `ocurridoEn`, `registradoEn`, `usuarioId`, `ordenId`, `ticker`, `evento` (el JSON original, sin indexar), `hashAnterior` y `hash`.
+- **Cadena** ([auditoria/cadena.py](auditoria/cadena.py), se revisa a mano): `hash = SHA-256(json_canonico(registro sin hash ni hashAnterior) + hashAnterior)`; el primero cuelga de 64 ceros. `json_canonico` ordena las claves, no deja espacios y escribe UTF-8.
+- **Sin duplicados:** el `_id` es el `eventId` y se escribe con `create` (409 si ya existe). Reprocesar un evento no escribe nada. Si un timeout deja la duda de si se guardó, la cabeza de la cadena se relee de db06 antes del siguiente evento, así nunca se bifurca.
+- **Append-only en dos niveles:** el código no tiene update ni delete, y el usuario `ms09` de db06 solo tiene el privilegio `create_doc` (rol `bases_datos` de inf05).
+- **Mapeo antes de cargar datos:** el consumidor instala la plantilla `auditoria-plantilla` (`dynamic: strict`, 1 shard, 0 réplicas) al arrancar.
+- **Verificación:** recorre por `secuencia` y se detiene en la primera ruptura: `SECUENCIA_FALTANTE` (registro borrado), `SECUENCIA_REPETIDA`, `ENLACE_ROTO` (se reescribió uno anterior), `HASH_ALTERADO` (se editó este) o `REGISTRO_INVALIDO`. Disponible en la API y en consola: `python manage.py verificar_cadena` (sale con 1 si está rota).
+
+### API (solo `OFICIAL_CUMPLIMIENTO`; inf01 entrega `X-Usuario-Id` y `X-Usuario-Roles`)
+
+| Método | Ruta interna | Pública | Respuesta |
+|---|---|---|---|
+| GET | `/auditoria/eventos?limite=50&antes=<secuencia>` | `/api/auditoria/eventos` | `{eventos, siguiente}` del más reciente al más antiguo; `limite` de 1 a 200. |
+| GET | `/auditoria/cadena/verificacion` | `/api/auditoria/cadena/verificacion` | `{integra, revisados, ultimaSecuencia, ultimoHash, ruptura, verificadoEn}`; `ruptura` es `{secuencia, eventId, motivo}` o `null`. |
+
+401 sin sesión, 403 con otro rol, 400 con parámetros inválidos, 503 si db06 no responde. La pantalla es UI-OFC-02 (`/cumplimiento/busqueda` del frontend).
+
+### Prueba de integridad a mano
+
+Hacerla en un entorno de prueba: en producción la cadena queda rota para siempre (es justamente la evidencia).
+
+```bash
+# 1. Editar un registro con el superusuario elastic (ms09 no puede):
+curl -u elastic:$ELASTIC_PASSWORD 'localhost:9200/auditoria-*/_search?size=1&sort=secuencia:desc&pretty'
+curl -u elastic:$ELASTIC_PASSWORD -X POST 'localhost:9200/auditoria-2026.11/_update/<eventId>' \
+  -H 'Content-Type: application/json' -d '{"doc": {"tipo": "OrdenCancelada"}}'
+# 2. Verificar en el frontend ("Verificar cadena") o en consola:
+python manage.py verificar_cadena   # Cadena rota en la secuencia N (…): HASH_ALTERADO
+```
+
 ## Ejecución local
 
-Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la app `auditoria`.
+Django 6.1.2, Python 3.12 o superior. La API necesita Elasticsearch 9 (db06); el consumidor además RabbitMQ (inf02, vhost `/soporte`, cola `ms09.eventos`).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python manage.py test        # pruebas
-python manage.py runserver   # levanta el servicio en http://localhost:8000
+pip install -r requirements-dev.txt
+make calidad    # compileall + Ruff + Pylint + pruebas con cobertura >= 80 %
+
+# Elasticsearch temporal y prueba de integración contra él
+docker run -d --rm --name es-ms09 -p 127.0.0.1:9201:9200 -e discovery.type=single-node \
+  -e xpack.security.enabled=false -e ES_JAVA_OPTS="-Xms256m -Xmx256m" \
+  docker.elastic.co/elasticsearch/elasticsearch:9.5.5
+ELASTICSEARCH_URL_PRUEBAS=http://localhost:9201 python manage.py test auditoria.tests.test_elasticsearch_real
+
+ELASTICSEARCH_URL=http://localhost:9201 python manage.py runserver   # API en http://localhost:8000
+ELASTICSEARCH_URL=http://localhost:9201 RABBITMQ_PASSWORD=... python manage.py consumir_eventos
 ```
 
-Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `ELASTICSEARCH_URL`, `ELASTICSEARCH_USER`, `ELASTICSEARCH_PASSWORD` | `http://localhost:9200`, vacío, vacío | db06. En la VPS llegan en `ms09.datos.env` (rol `bases_datos` de inf05). |
+| `ELASTICSEARCH_TIMEOUT_SEGUNDOS` | `10` | Tiempo máximo por petición a db06. |
+| `AUDITORIA_PREFIJO_INDICE` | `auditoria` | Índices `auditoria-AAAA.MM`. |
+| `RABBITMQ_URL_SOPORTE` | se arma con `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | inf02, vhost `/soporte`. |
+| `RABBITMQ_COLA`, `RABBITMQ_PREFETCH` | `ms09.eventos`, `1` | Cola y prefetch del consumidor (dejar en 1: orden de la cadena). |
+
+La base relacional (`bd_cumplimiento`: investigaciones y reglas) se conecta cuando se implemente; por ahora Django usa SQLite y no tiene modelos.
 
 ## Referencias
 
