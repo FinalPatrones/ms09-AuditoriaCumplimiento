@@ -30,9 +30,10 @@ jobs:
         run: docker build -t "acciones-ud/$SERVICIO:latest" .
 
       - name: Levantar servicio
-        # Recrea el web (ms09) y el consumidor de eventos (ms09-consumidor), que
-        # comparten la misma imagen acciones-ud/ms09:latest.
-        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO" "$SERVICIO-consumidor"
+        # Recrea el web (ms09, aplica las migraciones de db01), el consumidor de eventos
+        # (ms09-consumidor) y el publicador del outbox (ms09-publicador), que comparten
+        # la misma imagen acciones-ud/ms09:latest. Necesita inf04 con ms09-publicador.
+        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO" "$SERVICIO-consumidor" "$SERVICIO-publicador"
 
       - name: Verificar salud
         run: |

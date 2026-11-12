@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Python · Django |
 | Almacenamiento | db06 Elasticsearch (`auditoria-*`) · db01 PostgreSQL (`bd_cumplimiento`) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Registro inmutable de eventos en db06 con encadenamiento por hash y su verificación (S5-03, 10 nov). Pendiente: filtros y traza de orden (S6-06), reglas de anomalías e investigaciones |
+| Estado | Registro inmutable de eventos en db06 con encadenamiento por hash y su verificación (S5-03, 10 nov). Restricción manual y su levantamiento, publicados en `/critico` con outbox (S5-16, 12 nov). Pendiente: filtros y traza de orden (S6-06), reglas de anomalías (S6-07) e investigaciones |
 
 ## Qué hace
 
@@ -109,6 +109,27 @@ curl -u elastic:$ELASTIC_PASSWORD -X POST 'localhost:9200/auditoria-2026.11/_upd
 python manage.py verificar_cadena   # Cadena rota en la secuencia N (…): HASH_ALTERADO
 ```
 
+## Restricción de usuarios (S5-16)
+
+```
+frontend (Administración → Usuarios) ── POST /api/cumplimiento/usuarios/{id}/restringir · /levantar-restriccion
+        │
+        ▼
+ms09 (web) ── misma transacción ──▶ db01 bd_cumplimiento: restriccion + outbox
+                                            │
+ms09-publicador (publicar_outbox) ◀─────────┘
+        │ acciones.eventos /critico (confirms, message_id = eventId)
+        ├──▶ ms01.eventos ─▶ ms01: ACTIVO ⇄ OPERACIONES_RESTRINGIDAS (inbox), revoca tokens, publica UsuarioEstadoCambiado
+        ├──▶ ms04.eventos ─▶ ms04
+        └──▶ Shovel ─▶ /soporte ─▶ ms08, ms09.eventos (auditoría)
+siguiente token con estado=OPERACIONES_RESTRINGIDAS ─▶ ms04 responde 403 SIN_PERMISO al crear órdenes
+```
+
+- **Restricción** (tabla `restriccion`): de 2 a 24 horas (acta de la reunión 3). Al vencer no se levanta sola: queda `vencida` hasta que el administrador (o el oficial de cumplimiento) la levanta. Solo puede haber una vigente por usuario.
+- **Publicador** (`python manage.py publicar_outbox`, contenedor `ms09-publicador` en inf04): publica en `/critico` con publisher confirms y marca la fila después del confirm. Entrega *al menos una vez*: un duplicado lo descarta el inbox de ms01.
+- **Prueba del inbox**: `python manage.py reenviar_evento <eventId>` vuelve a publicar un evento con el mismo `eventId`.
+- **De punta a punta**: `pruebas/restriccion_punta_a_punta.sh` (instrucciones en el apunte `docs/apuntes/2026-11-12-publicar-restriccion.md`).
+
 ## Ejecución local
 
 Django 6.1.2, Python 3.12 o superior. La API necesita Elasticsearch 9 (db06); el consumidor además RabbitMQ (inf02, vhost `/soporte`, cola `ms09.eventos`).
@@ -126,6 +147,8 @@ ELASTICSEARCH_URL_PRUEBAS=http://localhost:9201 python manage.py test auditoria.
 
 ELASTICSEARCH_URL=http://localhost:9201 python manage.py runserver   # API en http://localhost:8000
 ELASTICSEARCH_URL=http://localhost:9201 RABBITMQ_PASSWORD=... python manage.py consumir_eventos
+python manage.py migrate                                   # restricciones y outbox (SQLite sin DATABASE_URL)
+RABBITMQ_PASSWORD=... python manage.py publicar_outbox      # publica en /critico
 ```
 
 | Variable | Por defecto | Uso |
@@ -135,8 +158,12 @@ ELASTICSEARCH_URL=http://localhost:9201 RABBITMQ_PASSWORD=... python manage.py c
 | `AUDITORIA_PREFIJO_INDICE` | `auditoria` | Índices `auditoria-AAAA.MM`. |
 | `RABBITMQ_URL_SOPORTE` | se arma con `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | inf02, vhost `/soporte`. |
 | `RABBITMQ_COLA`, `RABBITMQ_PREFETCH` | `ms09.eventos`, `1` | Cola y prefetch del consumidor (dejar en 1: orden de la cadena). |
+| `RABBITMQ_URL_CRITICO` | se arma con `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | inf02, vhost `/critico`: publicador del outbox. En la VPS llega en `ms09.datos.env`. |
+| `DATABASE_URL` | SQLite `db.sqlite3` | db01 `bd_cumplimiento` (restricciones y outbox). En la VPS llega en `ms09.datos.env`. |
+| `MS09_MIGRAR` | `0` | `1` aplica las migraciones al arrancar (solo el web, en inf04). |
+| `MS09_OUTBOX_LOTE`, `MS09_OUTBOX_INTERVALO` | `100`, `1` | Eventos por ciclo y espera en segundos cuando no hay pendientes. |
 
-La base relacional (`bd_cumplimiento`: investigaciones y reglas) se conecta cuando se implemente; por ahora Django usa SQLite y no tiene modelos.
+La base relacional es `bd_cumplimiento` (db01): por ahora guarda las restricciones y el outbox. Las investigaciones y las reglas llegan en S6.
 
 ## Referencias
 

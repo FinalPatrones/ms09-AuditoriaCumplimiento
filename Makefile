@@ -13,13 +13,13 @@ calidad: lint pruebas
 lint: compile ruff pylint
 
 compile:
-	$(PY) -m compileall -q config auditoria
+	$(PY) -m compileall -q config auditoria cumplimiento
 
 ruff:
 	$(PY) -m ruff check .
 
 pylint:
-	$(PY) -m pylint config auditoria --ignore=tests,migrations
+	$(PY) -m pylint config auditoria cumplimiento --ignore=tests,migrations
 
 pruebas:
 	$(PY) -m coverage run manage.py test

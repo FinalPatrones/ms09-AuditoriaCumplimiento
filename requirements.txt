@@ -2,5 +2,8 @@ Django==6.1.2
 gunicorn>=23
 # db06 Elasticsearch: el cliente debe ser de la misma versión mayor que el servidor (9.x).
 elasticsearch>=9.5,<10
-# inf02 RabbitMQ (consumidor de /soporte).
+# db01 PostgreSQL (bd_cumplimiento: restricciones y outbox). DATABASE_URL llega en ms09.datos.env.
+psycopg[binary]>=3.2
+dj-database-url>=2.3
+# inf02 RabbitMQ (consumidor de /soporte y publicador del outbox en /critico).
 pika>=1.3
