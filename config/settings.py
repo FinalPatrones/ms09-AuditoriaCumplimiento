@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+import dj_database_url
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -39,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'auditoria',
+    'cumplimiento',
 ]
 
 MIDDLEWARE = [
@@ -74,11 +77,14 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+# db01 PostgreSQL (bd_cumplimiento): restricciones y outbox (S5-16). En la VPS
+# DATABASE_URL llega en ms09.datos.env (rol bases_datos de inf05). En local, sin esa
+# variable, se usa SQLite.
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': dj_database_url.config(
+        default=f'sqlite:///{BASE_DIR / "db.sqlite3"}',
+        conn_max_age=600,
+    )
 }
 
 
@@ -159,6 +165,23 @@ RABBITMQ_URL = os.environ.get('RABBITMQ_URL_SOPORTE') or (
 RABBITMQ_COLA = os.environ.get('RABBITMQ_COLA', 'ms09.eventos')
 # 1 a propósito: la cadena registra los eventos en el orden de la cola, también al reintentar.
 RABBITMQ_PREFETCH = int(os.environ.get('RABBITMQ_PREFETCH', '1'))
+
+# Publicación (S5-16): UsuarioRestringido y RestriccionLevantada salen del outbox directo
+# a /critico, donde los consumen ms01 y ms04; el Shovel los copia a /soporte (ms08 y el
+# propio registro de auditoría). RABBITMQ_URL_CRITICO llega en ms09.datos.env: inf05 ya
+# le da a ms09 permiso de escribir en acciones.eventos de /critico.
+RABBITMQ_URL_CRITICO = os.environ.get('RABBITMQ_URL_CRITICO') or (
+    f"{_rabbit['esquema']}://{_rabbit['usuario']}:{_rabbit['clave']}@{_rabbit['host']}:{_rabbit['puerto']}"
+    '/%2Fcritico'
+)
+RABBITMQ_EXCHANGE = os.environ.get('RABBITMQ_EXCHANGE', 'acciones.eventos')
+OUTBOX_LOTE = int(os.environ.get('MS09_OUTBOX_LOTE', '100'))
+OUTBOX_INTERVALO_SEGUNDOS = float(os.environ.get('MS09_OUTBOX_INTERVALO', '1'))
+
+# Duración de una restricción (acta de la reunión 3, 5-nov): de 2 a 24 horas. Al vencer no
+# se levanta sola: queda "vencida" hasta que el administrador la levanta.
+RESTRICCION_HORAS_MINIMAS = 2
+RESTRICCION_HORAS_MAXIMAS = 24
 
 
 LOGGING = {

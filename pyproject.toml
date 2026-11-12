@@ -32,7 +32,7 @@ disable = [
 max-line-length = 120
 
 [tool.coverage.run]
-source = ["auditoria"]
+source = ["auditoria", "cumplimiento"]
 omit = ["*/migrations/*", "*/tests/*", "manage.py"]
 
 [tool.coverage.report]
