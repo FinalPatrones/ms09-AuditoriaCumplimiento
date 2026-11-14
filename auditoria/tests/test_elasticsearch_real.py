@@ -13,12 +13,13 @@ verificación lo detecta.
 import os
 import unittest
 import uuid
+from datetime import datetime
 
 from django.test import SimpleTestCase
 from elasticsearch import Elasticsearch
 
 from auditoria import cadena
-from auditoria.almacen import AlmacenAuditoria
+from auditoria.almacen import AlmacenAuditoria, FiltroAuditoria
 from auditoria.cadena import verificar
 from auditoria.consumidor import Consumidor
 from auditoria.registro import Registrador
@@ -41,7 +42,10 @@ class ElasticsearchRealTests(SimpleTestCase):
                         enumerate(['OrdenCreada', 'OrdenLista', 'OrdenEjecutada', 'SaldoActualizado'])]
 
     def limpiar(self):
-        self.cliente.indices.delete(index=f'{self.prefijo}-*', ignore_unavailable=True, allow_no_indices=True)
+        # Elasticsearch 9 no borra con comodines (action.destructive_requires_name): por nombre.
+        indices = self.cliente.indices.get(index=f'{self.prefijo}-*', ignore_unavailable=True, allow_no_indices=True)
+        for indice in indices.body:
+            self.cliente.indices.delete(index=indice)
         self.cliente.indices.delete_index_template(name=f'{self.prefijo}-plantilla')
 
     def entregar(self, eventos, consumidor=None):
@@ -68,3 +72,32 @@ class ElasticsearchRealTests(SimpleTestCase):
         self.assertFalse(resultado.integra)
         self.assertEqual(resultado.ruptura.secuencia, 2)
         self.assertEqual(resultado.ruptura.motivo, cadena.HASH_ALTERADO)
+
+    def test_filtros_estado_y_traza_con_runtime_fields(self):
+        """Los filtros por estado y mercado leen ``evento`` (sin indexar) con runtime fields."""
+        orden, otra = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+        self.entregar([
+            sobre('MercadoCerrado', minutos=0, productor='ms02', mercadoCodigo='NASDAQ'),
+            sobre('OrdenCreada', minutos=1, ordenId=orden, usuarioId='u-1', ticker='AAPL', mercadoCodigo='NASDAQ'),
+            sobre('OrdenEstadoCambiado', minutos=1, ordenId=orden, usuarioId='u-1', estadoNuevo='PENDIENTE'),
+            sobre('MercadoAbierto', minutos=2, productor='ms02', mercadoCodigo='nasdaq'),
+            sobre('MercadoAbierto', minutos=2, productor='ms02', mercadoCodigo='NYSE'),
+            sobre('OrdenEjecutada', minutos=3, productor='ms05', ordenId=orden, usuarioId='u-1', ticker='AAPL'),
+            sobre('OrdenCancelada', minutos=4, ordenId=otra, usuarioId='u-2', ticker='MSFT', motivo='VENCIMIENTO'),
+        ])
+        self.cliente.indices.refresh(index=f'{self.prefijo}-*')
+
+        def secuencias(filtro, limite=50, antes=None):
+            return [r['secuencia'] for r in self.almacen.buscar(filtro, limite, antes)]
+
+        self.assertEqual(secuencias(FiltroAuditoria(estado='PENDIENTE')), [3, 2])
+        self.assertEqual(secuencias(FiltroAuditoria(estado='EXPIRADA')), [7])
+        self.assertEqual(secuencias(FiltroAuditoria(estado='EJECUTADA', usuario_id='u-1')), [6])
+        self.assertEqual(secuencias(FiltroAuditoria(ticker='AAPL', tipos=('OrdenCreada', 'OrdenEjecutada'))), [6, 2])
+        self.assertEqual(secuencias(FiltroAuditoria(), limite=2, antes=5), [4, 3])
+        self.assertEqual([r['secuencia'] for r in self.almacen.de_orden(orden)], [2, 3, 6])
+
+        desde, hasta = (datetime.fromisoformat(r['ocurridoEn']) for r in (self.almacen.de_orden(orden)[0],
+                                                                          self.almacen.de_orden(orden)[-1]))
+        mercado = self.almacen.de_mercado('NASDAQ', desde, hasta)
+        self.assertEqual([(r['tipo'], r['secuencia']) for r in mercado], [('MercadoAbierto', 4)])

@@ -10,9 +10,9 @@
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| GET | `/auditoria/eventos?limite&antes` | JWT · `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-03):** registros del más reciente al más antiguo, paginados por secuencia. Los filtros (usuario, fechas, tipo, activo) llegan en S6-06. |
-| GET | `/auditoria/cadena/verificacion` | JWT · `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-03):** verifica el encadenamiento por hash de todo el registro. |
-| GET | `/auditoria/ordenes/{id}/traza` | JWT · legal/cumplimiento | Trazabilidad completa de una orden. |
+| GET | `/auditoria/eventos?limite&antes&usuario&orden&ticker&tipo&estado&desde&hasta` | JWT · `OFICIAL_CUMPLIMIENTO` (completo) o `ADMINISTRADOR` (datos personales enmascarados) | **Implementado (S5-03, filtros S6-06):** registros del más reciente al más antiguo, paginados con `search_after` sobre la secuencia. |
+| GET | `/auditoria/cadena/verificacion` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S5-03):** verifica el encadenamiento por hash de todo el registro. |
+| GET | `/auditoria/ordenes/{id}/traza` | JWT · `OFICIAL_CUMPLIMIENTO` (completo) o `ADMINISTRADOR` (enmascarado) | **Implementado (S6-06):** trazabilidad completa de una orden con sus condiciones de mercado. |
 | GET | `/auditoria/usuarios/{id}/actividad?dias=30` | JWT · legal/cumplimiento | Actividad del usuario y métricas frente al promedio. |
 | POST | `/auditoria/reportes` | JWT · legal/cumplimiento | Genera un reporte de auditoría. |
 | GET | `/auditoria/reportes/{id}` | JWT · legal/cumplimiento | Descarga el reporte. |
@@ -32,6 +32,48 @@
 | `RestriccionLevantada` | `/critico` → `/soporte` | ms01, ms04, ms08 |
 
 > **Decisión (S5-16, 12-nov): ms09 publica directo en `/critico`** con su usuario `ms09` de inf02, que ya tiene permiso de escritura en `acciones.eventos` de ese vhost (`RABBITMQ_URL_CRITICO`). El Shovel `critico-a-soporte` los copia a `/soporte` para ms08 y para el propio registro de auditoría. Se descartó un Shovel inverso `/soporte` → `/critico` porque, con el Shovel actual (`#`), los eventos darían la vuelta en bucle. Detalle en `docs/apuntes/2026-11-12-publicar-restriccion.md`.
+
+### Auditoría: filtros y traza de una orden (S6-06, AUD-172)
+
+**Acceso.** El oficial de cumplimiento (rol legal) ve los eventos completos. El administrador también consulta, para soporte operativo, pero los datos personales del evento (nombres, correo, teléfono, documento, dirección, fecha de nacimiento, IP…) llegan como `"***"`; los identificadores internos (`usuarioId`, `ordenId`) se conservan. Toda respuesta trae `datosCompletos: true|false`. Otro rol: 403.
+
+**`GET /auditoria/eventos`**: filtros opcionales y combinables (AND):
+
+| Parámetro | Formato | Filtra por |
+|---|---|---|
+| `usuario` | UUID | `usuarioId` del evento |
+| `orden` | UUID | `ordenId` |
+| `ticker` | `AAPL`, `BRK.B` (se pasa a mayúsculas) | activo |
+| `tipo` | uno o varios separados por coma (máx. 10) | tipo de evento (`OrdenCreada,OrdenEjecutada`) |
+| `estado` | `EJECUTADA`, `EN_REVISION`… | estado de la orden que deja el evento: `estadoNuevo` de `OrdenEstadoCambiado` o el implícito del tipo (`OrdenEjecutada` → `EJECUTADA`, `OrdenCancelada` por `VENCIMIENTO` → `EXPIRADA`…) |
+| `desde`, `hasta` | `AAAA-MM-DD` o ISO 8601 con zona | `ocurridoEn`; `desde` incluido, `hasta` excluido (con solo fecha, `hasta` incluye todo ese día) |
+| `limite`, `antes` | 1–200; secuencia | página; `siguiente` es el `antes` de la página siguiente |
+
+400 `PARAMETRO_INVALIDO` con `campos` (qué filtro está mal y por qué).
+
+`estado` y el mercado no están indexados (`evento` se guarda con `enabled: false` para conservarlo idéntico): se leen del `_source` con *runtime fields* en la consulta, así que no cambia el mapeo estricto de los índices `auditoria-*` existentes.
+
+**`GET /auditoria/ordenes/{id}/traza`**: 404 `ORDEN_SIN_EVENTOS` si no hay registros de esa orden.
+
+```json
+{ "orden": { "ordenId": "uuid", "usuarioId": "uuid", "ticker": "AAPL", "lado": "COMPRA", "tipoOrden": "MARKET",
+             "cantidad": "5", "moneda": "USD", "mercadoCodigo": "NASDAQ" },
+  "estadoActual": "EJECUTADA", "finalizada": true,
+  "hitos": { "creacion": true, "validacion": true, "envio": true, "ejecucion": true },
+  "desde": "2026-11-10T15:00:00Z", "hasta": "2026-11-10T15:32:00Z",
+  "etapas": [ { "etapa": "CREACION", "tipo": "OrdenCreada", "ocurridoEn": "…", "secuencia": 8, "eventId": "uuid",
+                "productor": "ms04", "estado": "PENDIENTE", "hash": "…",
+                "detalle": { "actor": "USUARIO", "motivo": "…" },
+                "mercado": { "mercadoCodigo": "NASDAQ", "encolada": true, "montoEstimado": "1150.00" } } ],
+  "condicionesMercado": [ { "tipo": "MercadoAbierto", "ocurridoEn": "…", "secuencia": 20,
+                            "detalle": { "mercadoCodigo": "NASDAQ" } } ],
+  "eventos": [ "…registros completos de la orden, como en /auditoria/eventos…" ],
+  "datosCompletos": true }
+```
+
+- `etapa`: `CREACION`, `VALIDACION` (confirmación y reserva: `PENDIENTE`, firma del comisionista), `ENVIO`, `EJECUCION` (parcial o total), `REVISION`, `RECHAZO`, `CANCELACION` (incluye vencida) u `OTRO`. Se ordenan por `ocurridoEn` y, a igual fecha, por etapa (la confirmación y la creación salen de la misma transacción de ms04 y pueden encadenarse al revés).
+- `mercado` de cada etapa: lo que trae el evento (encolada con el mercado cerrado, precios límite y stop, monto estimado, precio y cantidades de ejecución).
+- `condicionesMercado`: aperturas, cierres y cambios de horario del mercado de la orden entre su primer y su último evento.
 
 ### Restricción (S5-16)
 

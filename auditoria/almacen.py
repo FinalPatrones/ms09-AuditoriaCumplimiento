@@ -14,6 +14,8 @@ para guardarlo idéntico, sin importar qué datos traiga.
 """
 
 from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from django.conf import settings
 from elasticsearch import ConflictError, Elasticsearch
@@ -44,6 +46,116 @@ MAPEO = {
 AJUSTES = {'number_of_shards': 1, 'number_of_replicas': 0}
 
 LOTE_RECORRIDO = 1000
+# Una orden produce pocos eventos (creación, transiciones, ejecuciones parciales...).
+MAXIMO_EVENTOS_ORDEN = 500
+MAXIMO_EVENTOS_MERCADO = 50
+
+# Estado que deja cada evento de orden que no trae ``estadoNuevo`` (S6-06).
+ESTADO_POR_TIPO = {
+    'OrdenCreada': 'PENDIENTE',
+    'OrdenLista': 'ENVIADA',
+    'OrdenEjecucionParcial': 'EN_EJECUCION',
+    'OrdenEjecutada': 'EJECUTADA',
+    'OrdenRechazada': 'RECHAZADA',
+    'OrdenCancelada': 'CANCELADA',
+}
+TIPOS_MERCADO = ('MercadoAbierto', 'MercadoCerrado', 'HorarioMercadoCambiado')
+
+# ``evento`` se guarda sin indexar (enabled: false): el estado y el mercado se leen del
+# _source con runtime fields, sin tocar el mapeo estricto de los índices que ya existen.
+# Misma regla que ``estado_de`` y ``mercado_de`` (las usa el doble en memoria).
+_SCRIPT_ESTADO = """
+def e = params._source.evento;
+if (e == null) { return; }
+if (e.estadoNuevo != null) { emit(e.estadoNuevo.toString()); return; }
+if (e.estado != null && e.tipo != null && e.tipo.toString().startsWith('Orden')) {
+  emit(e.estado.toString()); return;
+}
+String tipo = params._source.tipo;
+if (tipo == 'OrdenCancelada' && e.motivo == 'VENCIMIENTO') { emit('EXPIRADA'); return; }
+if (params.porTipo.containsKey(tipo)) { emit(params.porTipo[tipo]); }
+"""
+_SCRIPT_MERCADO = """
+def e = params._source.evento;
+if (e == null) { return; }
+def m = e.mercadoCodigo != null ? e.mercadoCodigo : e.mercado;
+if (m != null && !(m instanceof Map)) { emit(m.toString().toUpperCase()); }
+"""
+CAMPOS_EN_EJECUCION = {
+    'estado': {'type': 'keyword', 'script': {'source': _SCRIPT_ESTADO, 'params': {'porTipo': ESTADO_POR_TIPO}}},
+    'mercado': {'type': 'keyword', 'script': {'source': _SCRIPT_MERCADO}},
+}
+
+
+def estado_de(registro: dict) -> str | None:
+    """Estado de la orden que deja este registro, o None si el evento no lo dice."""
+    evento = registro.get('evento') or {}
+    if evento.get('estadoNuevo') is not None:
+        return str(evento['estadoNuevo'])
+    tipo = registro.get('tipo', '')
+    if evento.get('estado') is not None and str(evento.get('tipo', '')).startswith('Orden'):
+        return str(evento['estado'])
+    if tipo == 'OrdenCancelada' and evento.get('motivo') == 'VENCIMIENTO':
+        return 'EXPIRADA'
+    return ESTADO_POR_TIPO.get(tipo)
+
+
+def mercado_de(registro: dict) -> str | None:
+    evento = registro.get('evento') or {}
+    valor = evento.get('mercadoCodigo') if evento.get('mercadoCodigo') is not None else evento.get('mercado')
+    if valor is None or isinstance(valor, dict):
+        return None
+    return str(valor).upper()
+
+
+def _iso(momento: datetime) -> str:
+    return momento.astimezone(UTC).isoformat().replace('+00:00', 'Z')
+
+
+@dataclass(frozen=True)
+class FiltroAuditoria:
+    """Filtros de ``GET /auditoria/eventos`` (S6-06). Todos opcionales y combinables (AND)."""
+
+    usuario_id: str | None = None
+    orden_id: str | None = None
+    ticker: str | None = None
+    tipos: tuple[str, ...] = ()
+    estado: str | None = None
+    desde: datetime | None = None  # incluido
+    hasta: datetime | None = None  # excluido
+
+    def consulta(self, antes: int | None = None) -> dict:
+        condiciones: list[dict] = []
+        for campo, valor in (('usuarioId', self.usuario_id), ('ordenId', self.orden_id), ('ticker', self.ticker)):
+            if valor:
+                condiciones.append({'term': {campo: valor}})
+        if self.tipos:
+            condiciones.append({'terms': {'tipo': list(self.tipos)}})
+        if self.estado:
+            condiciones.append({'term': {'estado': self.estado}})
+        rango = {}
+        if self.desde is not None:
+            rango['gte'] = _iso(self.desde)
+        if self.hasta is not None:
+            rango['lt'] = _iso(self.hasta)
+        if rango:
+            condiciones.append({'range': {'ocurridoEn': rango}})
+        if antes is not None:
+            condiciones.append({'range': {'secuencia': {'lt': antes}}})
+        return {'bool': {'filter': condiciones}} if condiciones else {'match_all': {}}
+
+    def admite(self, registro: dict) -> bool:
+        """La misma regla que ``consulta``, en Python (para el doble en memoria)."""
+        ocurrido = datetime.fromisoformat(registro['ocurridoEn'])
+        return all((
+            not self.usuario_id or registro.get('usuarioId') == self.usuario_id,
+            not self.orden_id or registro.get('ordenId') == self.orden_id,
+            not self.ticker or registro.get('ticker') == self.ticker,
+            not self.tipos or registro.get('tipo') in self.tipos,
+            not self.estado or estado_de(registro) == self.estado,
+            self.desde is None or ocurrido >= self.desde,
+            self.hasta is None or ocurrido < self.hasta,
+        ))
 
 
 class AlmacenAuditoria:
@@ -117,12 +229,53 @@ class AlmacenAuditoria:
 
     def recientes(self, limite: int, antes: int | None = None) -> list[dict]:
         """Los ``limite`` registros más recientes, o los anteriores a la secuencia ``antes``."""
-        consulta = {'range': {'secuencia': {'lt': antes}}} if antes is not None else {'match_all': {}}
+        return self.buscar(FiltroAuditoria(), limite, antes)
+
+    def buscar(self, filtro: FiltroAuditoria, limite: int, antes: int | None = None) -> list[dict]:
+        """Registros que cumplen el filtro, del más reciente al más antiguo.
+
+        Pagina con ``search_after`` sobre la secuencia (única y creciente): ``antes`` es la
+        secuencia del último registro de la página anterior. No usa ``from``, que se vuelve
+        caro con volúmenes grandes."""
+        extra = {'search_after': [antes]} if antes is not None else {}
         respuesta = self.cliente.search(
             index=self.patron,
             size=limite,
             sort=[{'secuencia': 'desc'}],
-            query=consulta,
+            query=filtro.consulta(),
+            runtime_mappings=CAMPOS_EN_EJECUCION,
+            track_total_hits=False,
+            ignore_unavailable=True,
+            allow_no_indices=True,
+            **extra,
+        )
+        return [hit['_source'] for hit in respuesta['hits']['hits']]
+
+    def de_orden(self, orden_id: str) -> list[dict]:
+        """Todos los registros de una orden en el orden en que se encadenaron."""
+        respuesta = self.cliente.search(
+            index=self.patron,
+            size=MAXIMO_EVENTOS_ORDEN,
+            sort=[{'secuencia': 'asc'}],
+            query={'term': {'ordenId': orden_id}},
+            track_total_hits=False,
+            ignore_unavailable=True,
+            allow_no_indices=True,
+        )
+        return [hit['_source'] for hit in respuesta['hits']['hits']]
+
+    def de_mercado(self, codigo: str, desde: datetime, hasta: datetime) -> list[dict]:
+        """Aperturas, cierres y cambios de horario del mercado entre dos momentos (incluidos)."""
+        respuesta = self.cliente.search(
+            index=self.patron,
+            size=MAXIMO_EVENTOS_MERCADO,
+            sort=[{'secuencia': 'asc'}],
+            query={'bool': {'filter': [
+                {'terms': {'tipo': list(TIPOS_MERCADO)}},
+                {'term': {'mercado': codigo.upper()}},
+                {'range': {'ocurridoEn': {'gte': _iso(desde), 'lte': _iso(hasta)}}},
+            ]}},
+            runtime_mappings=CAMPOS_EN_EJECUCION,
             track_total_hits=False,
             ignore_unavailable=True,
             allow_no_indices=True,
