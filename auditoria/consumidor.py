@@ -21,12 +21,13 @@ en la cola y se registran al volver.
 
 import logging
 import time
+from collections.abc import Callable, Sequence
 
 import pika
 from django.conf import settings
 from elasticsearch import BadRequestError
 
-from .evento import EventoInvalido, leer_evento
+from .evento import Evento, EventoInvalido, leer_evento
 from .registro import Registrador
 
 log = logging.getLogger(__name__)
@@ -42,9 +43,16 @@ def conectar() -> pika.BlockingConnection:
 
 
 class Consumidor:
-    def __init__(self, registrador: Registrador, espera_error: float = ESPERA_ERROR_SEGUNDOS):
+    """``detectores``: funciones que reciben cada evento después de registrarlo (S6-07: la
+    detección de anomalías de ``cumplimiento``). Se llaman también con un evento repetido,
+    porque un intento anterior pudo fallar después de registrarlo y antes de detectar; cada
+    detector debe ser idempotente por ``eventId``. Si uno falla, el mensaje se reencola."""
+
+    def __init__(self, registrador: Registrador, espera_error: float = ESPERA_ERROR_SEGUNDOS,
+                 detectores: Sequence[Callable[[Evento], object]] = ()):
         self.registrador = registrador
         self.espera_error = espera_error
+        self.detectores = tuple(detectores)
 
     def procesar(self, canal, metodo, _propiedades, cuerpo) -> None:
         """Callback de pika."""
@@ -72,4 +80,13 @@ class Consumidor:
             cabeza = self.registrador.cabeza()
             log.info('Registrado %s %s (secuencia %s)', evento.tipo, evento.event_id,
                      cabeza.secuencia if cabeza else '?')
+
+        try:
+            for detector in self.detectores:
+                detector(evento)
+        except Exception:
+            log.exception('Falló la detección sobre el evento %s (%s); se reencola', evento.event_id, evento.tipo)
+            time.sleep(self.espera_error)
+            canal.basic_nack(delivery_tag=metodo.delivery_tag, requeue=True)
+            return
         canal.basic_ack(delivery_tag=metodo.delivery_tag)
