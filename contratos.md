@@ -16,18 +16,19 @@
 | GET | `/auditoria/usuarios/{id}/actividad?dias=30` | JWT · legal/cumplimiento | Actividad del usuario y métricas frente al promedio. |
 | POST | `/auditoria/reportes` | JWT · legal/cumplimiento | Genera un reporte de auditoría. |
 | GET | `/auditoria/reportes/{id}` | JWT · legal/cumplimiento | Descarga el reporte. |
-| GET | `/cumplimiento/alertas` | JWT · legal/cumplimiento | Anomalías detectadas. |
-| POST, PATCH | `/cumplimiento/investigaciones` | JWT · legal/cumplimiento | Abre o actualiza una investigación. |
+| GET | `/cumplimiento/alertas?estado&usuario&regla&limite&pagina` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S6-07):** anomalías detectadas, la más reciente primero. |
+| GET, PATCH | `/cumplimiento/alertas/{id}` | JWT · consulta: oficial o administrador · `PATCH`: solo `OFICIAL_CUMPLIMIENTO` | **Implementado (S6-07):** detalle y su investigación (`estado`, `notas`). Reemplaza a `/cumplimiento/investigaciones`. |
 | GET | `/cumplimiento/usuarios/{id}/restriccion` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** restricción vigente; 404 `SIN_RESTRICCION`. |
 | POST | `/cumplimiento/usuarios/{id}/restringir` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** restricción manual de 2 a 24 h; publica `UsuarioRestringido`. |
 | POST | `/cumplimiento/usuarios/{id}/levantar-restriccion` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** levanta la restricción; publica `RestriccionLevantada`. |
-| GET, PUT | `/admin/reglas-anomalia` | JWT · administrador | Activa y parametriza las reglas. |
+| GET | `/admin/reglas-anomalia` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S6-07):** reglas con su configuración, parámetros y límites. |
+| GET, PUT | `/admin/reglas-anomalia/{codigo}` | JWT · `PUT`: solo `ADMINISTRADOR` | **Implementado (S6-07):** activa, desactiva y parametriza una regla. |
 
 ## Eventos publicados (RabbitMQ, con outbox)
 
 | Evento | Canal | Consumidores |
 |---|---|---|
-| `AnomaliaDetectada` | `/soporte` | ms08 |
+| `AnomaliaDetectada` | `/critico` → `/soporte` | ms08 (pendiente: aún no la atiende), registro de auditoría de ms09 |
 | `UsuarioRestringido` | `/critico` → `/soporte` | ms01, ms04, ms08 |
 | `RestriccionLevantada` | `/critico` → `/soporte` | ms01, ms04, ms08 |
 
@@ -74,6 +75,44 @@
 - `etapa`: `CREACION`, `VALIDACION` (confirmación y reserva: `PENDIENTE`, firma del comisionista), `ENVIO`, `EJECUCION` (parcial o total), `REVISION`, `RECHAZO`, `CANCELACION` (incluye vencida) u `OTRO`. Se ordenan por `ocurridoEn` y, a igual fecha, por etapa (la confirmación y la creación salen de la misma transacción de ms04 y pueden encadenarse al revés).
 - `mercado` de cada etapa: lo que trae el evento (encolada con el mercado cerrado, precios límite y stop, monto estimado, precio y cantidades de ejecución).
 - `condicionesMercado`: aperturas, cierres y cambios de horario del mercado de la orden entre su primer y su último evento.
+
+### Anomalías (S6-07, AUD-173)
+
+El consumidor de `/soporte` (`consumir_eventos`) pasa cada evento por el detector (`cumplimiento/deteccion.py`) después de registrarlo en la cadena. Solo miran las reglas los eventos de operación (`OrdenCreada`, `OrdenEjecutada`, `OrdenEjecucionParcial`); cada uno se guarda en `actividad_operacion`, que es también el inbox por `eventId`. Las ventanas se miden contra el `ocurridoEn` del evento.
+
+| Regla | Dispara con | Parámetros (defecto) | Restringe por defecto |
+|---|---|---|---|
+| `RAFAGA_ORDENES` · Ráfaga de órdenes | `OrdenCreada` | `ventana_minutos` (10), `max_ordenes` (10) | sí |
+| `VOLUMEN_ATIPICO` · Volumen atípico | `OrdenEjecutada`, `OrdenEjecucionParcial` | `ventana_minutos` (60), `factor` (5), `dias_historia` (30), `monto_minimo` USD (10 000) | no |
+
+Comunes: `restringir` y `horas_restriccion` (2 a 24, defecto 4). Una regla no se vuelve a disparar para el mismo usuario mientras la anomalía anterior esté dentro de la ventana. Si restringe, llama a la misma `restringir` de S5-16 con `origen: AUTOMATICA` y sin actor: publica `UsuarioRestringido` y ms01 pasa al usuario a Operaciones Restringidas. Si el usuario ya estaba restringido, la anomalía se enlaza a la restricción vigente.
+
+**`GET /cumplimiento/alertas`** → `{ alertas: [anomalía], total, pagina, paginas, nuevas }`
+
+```json
+{ "id": "uuid", "usuarioId": "uuid", "regla": "RAFAGA_ORDENES", "nombreRegla": "Ráfaga de órdenes",
+  "detectadaEn": "…", "ventanaDesde": "…", "ventanaHasta": "…",
+  "explicacion": "Creó 12 órdenes en 10 minutos; el umbral es 10.",
+  "metricas": { "ordenes": 12, "umbral": 10 }, "parametros": { "ventana_minutos": 10, "max_ordenes": 10,
+  "restringir": true, "horas_restriccion": 4 }, "eventoOrigen": "uuid", "eventoAnomalia": "uuid",
+  "estado": "NUEVA", "notas": null, "revisadaPor": null, "revisadaEn": null,
+  "restriccion": { "…": "como en /cumplimiento/usuarios/{id}/restriccion, con origen AUTOMATICA" } }
+```
+
+**`PATCH /cumplimiento/alertas/{id}`** `{ "estado": "EN_INVESTIGACION" | "DESCARTADA" | "CONFIRMADA", "notas": "hasta 2000" }` (uno o ambos). 400 `DATOS_INVALIDOS` con `campos` · 403 si no es el oficial · 404 `ANOMALIA_NO_EXISTE`.
+
+**`PUT /admin/reglas-anomalia/{codigo}`** `{ "activa": bool, "parametros": { … } }` (parcial: lo que no viene se conserva). 400 `DATOS_INVALIDOS` con `campos` (parámetro desconocido, fuera de límites o de otro tipo) · 404 `REGLA_NO_EXISTE`.
+
+**`AnomaliaDetectada`** (sobre plano, `eventId` = `eventoAnomalia`):
+
+```json
+{ "eventId": "uuid", "tipo": "AnomaliaDetectada", "version": 1, "productor": "ms09", "ocurridoEn": "…",
+  "usuarioId": "uuid", "anomaliaId": "uuid", "regla": "RAFAGA_ORDENES", "nombreRegla": "Ráfaga de órdenes",
+  "explicacion": "…", "metricas": { }, "ventanaDesde": "…", "ventanaHasta": "…",
+  "restringido": true, "restriccionId": "uuid" }
+```
+
+Se publica en `/critico`, como los demás eventos de ms09. Allí la cola `shovel.soporte` escucha `#`, así que se puede enrutar aunque nadie la consuma en `/critico` (el publicador usa `mandatory`).
 
 ### Restricción (S5-16)
 

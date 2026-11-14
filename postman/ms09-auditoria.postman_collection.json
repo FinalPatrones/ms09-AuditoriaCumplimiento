@@ -1,94 +1,496 @@
 {
   "info": {
     "name": "ms09 Auditoría y Cumplimiento",
-    "description": "Pruebas de integración de ms09 (S6-06, AUD-172): filtros de /auditoria/eventos, traza de una orden y permisos por rol. Requiere ms09 con un Elasticsearch sembrado con postman/sembrar_auditoria.py (ver docs/apuntes/2026-11-14-traza-orden-y-filtros.md). Contra el servicio directo (baseUrl=http://localhost:8109) se envían X-Usuario-Id y X-Usuario-Roles como lo haría inf01.",
+    "description": "Pruebas de integración de ms09 (S6-06 y S6-07, AUD-172 y AUD-173): filtros de /auditoria/eventos, traza de una orden, permisos por rol, anomalías y reglas. Las anomalías se siembran con postman/sembrar_anomalias.py. Requiere ms09 con un Elasticsearch sembrado con postman/sembrar_auditoria.py (ver docs/apuntes/2026-11-14-traza-orden-y-filtros.md). Contra el servicio directo (baseUrl=http://localhost:8109) se envían X-Usuario-Id y X-Usuario-Roles como lo haría inf01.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8109" },
-    { "key": "usuario", "value": "11111111-1111-4111-8111-111111111111" },
-    { "key": "orden", "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8109"
+    },
+    {
+      "key": "usuario",
+      "value": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "key": "orden",
+      "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    },
+    {
+      "key": "anomalia",
+      "value": ""
+    }
   ],
   "item": [
     {
       "name": "Salud",
-      "request": { "method": "GET", "url": "{{baseUrl}}/salud" },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "pm.test('200', () => pm.response.to.have.status(200));"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/salud"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Eventos sin sesión → 401",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos" },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "pm.test('401 NO_AUTENTICADO', () => { pm.response.to.have.status(401); pm.expect(pm.response.json().error).to.eql('NO_AUTENTICADO'); });"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401 NO_AUTENTICADO', () => { pm.response.to.have.status(401); pm.expect(pm.response.json().error).to.eql('NO_AUTENTICADO'); });"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Eventos como inversionista → 403",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos",
-        "header": [{ "key": "X-Usuario-Id", "value": "{{usuario}}" }, { "key": "X-Usuario-Roles", "value": "INVERSIONISTA" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "pm.test('403', () => pm.response.to.have.status(403));"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{usuario}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Filtro por ticker y tipos (oficial)",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?ticker=aapl&tipo=OrdenCreada,OrdenEjecutada",
-        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "const d = pm.response.json();",
-        "pm.test('200 con datos completos', () => { pm.response.to.have.status(200); pm.expect(d.datosCompletos).to.be.true; });",
-        "pm.test('solo AAPL de esos tipos, más reciente primero', () => pm.expect(d.eventos.map(e => e.tipo)).to.eql(['OrdenEjecutada', 'OrdenCreada']));"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos?ticker=aapl&tipo=OrdenCreada,OrdenEjecutada",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "oficial-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con datos completos', () => { pm.response.to.have.status(200); pm.expect(d.datosCompletos).to.be.true; });",
+              "pm.test('solo AAPL de esos tipos, más reciente primero', () => pm.expect(d.eventos.map(e => e.tipo)).to.eql(['OrdenEjecutada', 'OrdenCreada']));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Filtro por estado de la orden",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?estado=PENDIENTE&usuario={{usuario}}",
-        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "const tipos = pm.response.json().eventos.map(e => e.tipo).sort();",
-        "pm.test('creación y confirmación quedan PENDIENTE', () => pm.expect(tipos).to.eql(['OrdenCreada', 'OrdenEstadoCambiado']));"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos?estado=PENDIENTE&usuario={{usuario}}",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "oficial-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const tipos = pm.response.json().eventos.map(e => e.tipo).sort();",
+              "pm.test('creación y confirmación quedan PENDIENTE', () => pm.expect(tipos).to.eql(['OrdenCreada', 'OrdenEstadoCambiado']));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Filtro inválido → 400 con campos",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?usuario=x&desde=ayer",
-        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "pm.test('400 PARAMETRO_INVALIDO', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().campos).to.have.keys('usuario', 'desde'); });"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos?usuario=x&desde=ayer",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "oficial-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 PARAMETRO_INVALIDO', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().campos).to.have.keys('usuario', 'desde'); });"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Administrador ve datos personales enmascarados",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?tipo=UsuarioRegistrado&usuario={{usuario}}",
-        "header": [{ "key": "X-Usuario-Id", "value": "admin-1" }, { "key": "X-Usuario-Roles", "value": "ADMINISTRADOR" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "const d = pm.response.json();",
-        "pm.test('datosCompletos false', () => pm.expect(d.datosCompletos).to.be.false);",
-        "pm.test('correo y nombre ocultos, usuarioId visible', () => { const e = d.eventos[0].evento; pm.expect(e.correo).to.eql('***'); pm.expect(e.nombre).to.eql('***'); pm.expect(e.usuarioId).to.eql(pm.variables.get('usuario')); });"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/eventos?tipo=UsuarioRegistrado&usuario={{usuario}}",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('datosCompletos false', () => pm.expect(d.datosCompletos).to.be.false);",
+              "pm.test('correo y nombre ocultos, usuarioId visible', () => { const e = d.eventos[0].evento; pm.expect(e.correo).to.eql('***'); pm.expect(e.nombre).to.eql('***'); pm.expect(e.usuarioId).to.eql(pm.variables.get('usuario')); });"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Traza de la orden",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/ordenes/{{orden}}/traza",
-        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "const d = pm.response.json();",
-        "pm.test('200', () => pm.response.to.have.status(200));",
-        "pm.test('etapas en orden lógico', () => pm.expect(d.etapas.map(e => e.etapa)).to.eql(['CREACION', 'VALIDACION', 'EJECUCION']));",
-        "pm.test('estado final EJECUTADA', () => { pm.expect(d.estadoActual).to.eql('EJECUTADA'); pm.expect(d.finalizada).to.be.true; });",
-        "pm.test('creada con el mercado cerrado', () => pm.expect(d.etapas[0].mercado.encolada).to.be.true);",
-        "pm.test('apertura del NASDAQ en las condiciones de mercado', () => pm.expect(d.condicionesMercado.map(c => c.tipo)).to.eql(['MercadoAbierto']));"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/ordenes/{{orden}}/traza",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "oficial-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "pm.test('etapas en orden lógico', () => pm.expect(d.etapas.map(e => e.etapa)).to.eql(['CREACION', 'VALIDACION', 'EJECUCION']));",
+              "pm.test('estado final EJECUTADA', () => { pm.expect(d.estadoActual).to.eql('EJECUTADA'); pm.expect(d.finalizada).to.be.true; });",
+              "pm.test('creada con el mercado cerrado', () => pm.expect(d.etapas[0].mercado.encolada).to.be.true);",
+              "pm.test('apertura del NASDAQ en las condiciones de mercado', () => pm.expect(d.condicionesMercado.map(c => c.tipo)).to.eql(['MercadoAbierto']));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Traza de una orden sin eventos → 404",
-      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/ordenes/cccccccc-cccc-4ccc-8ccc-cccccccccccc/traza",
-        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
-      "event": [{ "listen": "test", "script": { "exec": [
-        "pm.test('404 ORDEN_SIN_EVENTOS', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().error).to.eql('ORDEN_SIN_EVENTOS'); });"
-      ] } }]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auditoria/ordenes/cccccccc-cccc-4ccc-8ccc-cccccccccccc/traza",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "oficial-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404 ORDEN_SIN_EVENTOS', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().error).to.eql('ORDEN_SIN_EVENTOS'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reglas de anomalía (administrador)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/admin/reglas-anomalia",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con las dos reglas', () => { pm.response.to.have.status(200); pm.expect(d.reglas.map(r => r.codigo)).to.eql(['RAFAGA_ORDENES', 'VOLUMEN_ATIPICO']); });",
+              "pm.test('la ráfaga restringe por defecto', () => pm.expect(d.reglas[0].parametros.restringir).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Configurar regla con parámetro inválido → 400",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/admin/reglas-anomalia/RAFAGA_ORDENES",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"parametros\": {\"max_ordenes\": 0}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 con el campo', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().campos).to.have.key('max_ordenes'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Oficial no configura reglas → 403",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/admin/reglas-anomalia/RAFAGA_ORDENES",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "33333333-3333-4333-8333-333333333333"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"activa\": false}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Configurar regla (administrador)",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/admin/reglas-anomalia/RAFAGA_ORDENES",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"activa\": true, \"parametros\": {\"max_ordenes\": 10, \"ventana_minutos\": 10}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 y guarda los parámetros', () => { pm.response.to.have.status(200); pm.expect(d.parametros.max_ordenes).to.eql(10); pm.expect(d.actualizadaPor).to.eql('44444444-4444-4444-8444-444444444444'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Anomalías detectadas (oficial)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cumplimiento/alertas?regla=RAFAGA_ORDENES&usuario=55555555-5555-4555-8555-555555555555",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "33333333-3333-4333-8333-333333333333"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('la ráfaga sembrada aparece', () => { pm.response.to.have.status(200); pm.expect(d.total).to.be.at.least(1); });",
+              "const a = d.alertas[0]; pm.collectionVariables.set('anomalia', a.id);",
+              "pm.test('explica por qué y quedó restringido', () => { pm.expect(a.explicacion).to.include('órdenes en 10 minutos'); pm.expect(a.restriccion.origen).to.eql('AUTOMATICA'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administrador no investiga → 403",
+      "request": {
+        "method": "PATCH",
+        "url": "{{baseUrl}}/cumplimiento/alertas/{{anomalia}}",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"estado\": \"DESCARTADA\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Investigar la anomalía (oficial)",
+      "request": {
+        "method": "PATCH",
+        "url": "{{baseUrl}}/cumplimiento/alertas/{{anomalia}}",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "33333333-3333-4333-8333-333333333333"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "OFICIAL_CUMPLIMIENTO"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"estado\": \"EN_INVESTIGACION\", \"notas\": \"Revisar con el \\u00e1rea de riesgo.\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 en investigación con notas', () => { pm.response.to.have.status(200); pm.expect(d.estado).to.eql('EN_INVESTIGACION'); pm.expect(d.notas).to.eql('Revisar con el área de riesgo.'); });"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

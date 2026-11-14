@@ -74,3 +74,77 @@ class EventoOutbox(models.Model):
 
     def __str__(self):
         return f'{self.tipo}:{self.event_id}'
+
+
+class ReglaAnomalia(models.Model):
+    """Configuración de una regla de anomalía (S6-07, AUD-173). La lógica vive en
+    ``cumplimiento/reglas.py``; aquí solo si está activa y sus parámetros. Sin fila, la
+    regla corre activa con sus parámetros por defecto."""
+
+    codigo = models.CharField(primary_key=True, max_length=40)
+    activa = models.BooleanField(default=True)
+    parametros = models.JSONField(default=dict)
+    actualizada_en = models.DateTimeField(auto_now=True)
+    actualizada_por = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'regla_anomalia'
+
+    def __str__(self):
+        return f'{self.codigo} ({"activa" if self.activa else "inactiva"})'
+
+
+class ActividadOperacion(models.Model):
+    """Operaciones vistas por el detector: base de las ventanas de tiempo y, por su
+    ``event_id``, el inbox que evita contar dos veces un evento reentregado."""
+
+    event_id = models.UUIDField(primary_key=True)
+    usuario_id = models.UUIDField()
+    orden_id = models.UUIDField(null=True, blank=True)
+    tipo = models.CharField(max_length=60)
+    ticker = models.CharField(max_length=15, blank=True, default='')
+    monto = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
+    ocurrido_en = models.DateTimeField()
+
+    class Meta:
+        db_table = 'actividad_operacion'
+        indexes = [models.Index(fields=['usuario_id', 'tipo', 'ocurrido_en'], name='actividad_usuario_idx')]
+
+    def __str__(self):
+        return f'{self.tipo} {self.usuario_id} {self.ocurrido_en:%Y-%m-%d %H:%M}'
+
+
+class Anomalia(models.Model):
+    """Comportamiento atípico detectado por una regla (RF-20, RF-48, HU-51). El oficial de
+    cumplimiento la investiga y la cierra como descartada o confirmada."""
+
+    class Estado(models.TextChoices):
+        NUEVA = 'NUEVA'
+        EN_INVESTIGACION = 'EN_INVESTIGACION'
+        DESCARTADA = 'DESCARTADA'
+        CONFIRMADA = 'CONFIRMADA'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    usuario_id = models.UUIDField(db_index=True)
+    regla = models.CharField(max_length=40)
+    detectada_en = models.DateTimeField()
+    ventana_desde = models.DateTimeField()
+    ventana_hasta = models.DateTimeField()
+    metricas = models.JSONField(default=dict)
+    parametros = models.JSONField(default=dict)
+    explicacion = models.CharField(max_length=500)
+    evento_origen = models.UUIDField()
+    evento_anomalia = models.UUIDField(unique=True)
+    restriccion = models.ForeignKey(Restriccion, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='anomalias')
+    estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.NUEVA)
+    notas = models.TextField(blank=True, default='')
+    revisada_por = models.UUIDField(null=True, blank=True)
+    revisada_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'anomalia'
+        indexes = [models.Index(fields=['usuario_id', 'regla', 'detectada_en'], name='anomalia_usuario_regla_idx')]
+
+    def __str__(self):
+        return f'{self.regla} {self.usuario_id} ({self.estado})'

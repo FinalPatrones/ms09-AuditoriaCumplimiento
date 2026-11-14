@@ -6,7 +6,8 @@ Cada operación guarda el cambio y su evento en el outbox **en la misma transacc
 ``UsuarioEstadoCambiado``; ms04 rechaza las órdenes mientras el token diga
 ``OPERACIONES_RESTRINGIDAS``.
 
-La detección automática (S6-07, AUD-173) llamará a ``restringir`` con ``origen=AUTOMATICA``.
+La detección automática (S6-07, AUD-173, ``deteccion.py``) llama a ``restringir`` con
+``origen=AUTOMATICA`` y sin actor.
 """
 
 import uuid
@@ -69,8 +70,9 @@ def vigente(usuario_id: uuid.UUID) -> Restriccion | None:
     return Restriccion.objects.filter(usuario_id=usuario_id, levantada_en__isnull=True).first()
 
 
-def _encolar(tipo: str, ocurrido_en: datetime, datos: dict) -> uuid.UUID:
-    event_id = uuid.uuid4()
+def encolar(tipo: str, ocurrido_en: datetime, datos: dict, event_id: uuid.UUID | None = None) -> uuid.UUID:
+    """Guarda el evento en el outbox (en la transacción del llamador)."""
+    event_id = event_id or uuid.uuid4()
     EventoOutbox.objects.create(
         event_id=event_id, tipo=tipo, payload=crear_sobre(tipo, ocurrido_en, datos, event_id))
     return event_id
@@ -92,7 +94,7 @@ def restringir(usuario_id: uuid.UUID, motivo, horas, actor_id: uuid.UUID | None,
             actual = vigente(usuario_id)
             if actual is not None:
                 raise YaRestringido(actual)
-            event_id = _encolar(USUARIO_RESTRINGIDO, ahora, {
+            event_id = encolar(USUARIO_RESTRINGIDO, ahora, {
                 'usuarioId': str(usuario_id),
                 'motivo': motivo,
                 'origen': str(origen),
@@ -122,7 +124,7 @@ def levantar(usuario_id: uuid.UUID, motivo, actor_id: uuid.UUID | None) -> Levan
     with transaction.atomic():
         actual = (Restriccion.objects.select_for_update()
                   .filter(usuario_id=usuario_id, levantada_en__isnull=True).first())
-        event_id = _encolar(RESTRICCION_LEVANTADA, ahora, {
+        event_id = encolar(RESTRICCION_LEVANTADA, ahora, {
             'usuarioId': str(usuario_id),
             'motivo': motivo or None,
             'actorId': str(actor_id) if actor_id else None,
