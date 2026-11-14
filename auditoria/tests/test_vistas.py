@@ -29,7 +29,7 @@ class VistasTests(SimpleTestCase):
 
     def test_otro_rol_responde_403(self):
         respuesta = self.client.get('/auditoria/eventos', HTTP_X_USUARIO_ID='u-1',
-                                    HTTP_X_USUARIO_ROLES='INVERSIONISTA,ADMINISTRADOR')
+                                    HTTP_X_USUARIO_ROLES='INVERSIONISTA,JUNTA_DIRECTIVA')
         self.assertEqual(respuesta.status_code, 403)
 
     def test_solo_get(self):
@@ -74,7 +74,7 @@ class VistasTests(SimpleTestCase):
         self.assertEqual(datos['ultimaSecuencia'], 2)
 
     def test_db06_caida_responde_503(self):
-        with mock.patch.object(self.almacen, 'recientes', side_effect=ErrorConexion('caída')):
+        with mock.patch.object(self.almacen, 'buscar', side_effect=ErrorConexion('caída')):
             respuesta = self.client.get('/auditoria/eventos', **OFICIAL)
         self.assertEqual(respuesta.status_code, 503)
         self.assertEqual(respuesta.json()['error'], 'AUDITORIA_NO_DISPONIBLE')
@@ -85,7 +85,7 @@ class VistaVaciaTests(SimpleTestCase):
         with mock.patch('auditoria.views.almacen', return_value=AlmacenMemoria()):
             eventos = self.client.get('/auditoria/eventos', **OFICIAL).json()
             verificacion = self.client.get('/auditoria/cadena/verificacion', **OFICIAL).json()
-        self.assertEqual(eventos, {'eventos': [], 'siguiente': None})
+        self.assertEqual(eventos, {'eventos': [], 'siguiente': None, 'datosCompletos': True})
         self.assertTrue(verificacion['integra'])
         self.assertIsNone(verificacion['ultimaSecuencia'])
 

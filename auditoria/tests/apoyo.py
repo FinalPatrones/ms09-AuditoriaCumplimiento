@@ -4,6 +4,8 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from auditoria.almacen import TIPOS_MERCADO, FiltroAuditoria, mercado_de
+
 INICIO = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 
 
@@ -46,10 +48,22 @@ class AlmacenMemoria:
         yield from sorted(self._todos(), key=lambda d: d['secuencia'])
 
     def recientes(self, limite, antes=None):
+        return self.buscar(FiltroAuditoria(), limite, antes)
+
+    def buscar(self, filtro, limite, antes=None):
         todos = sorted(self._todos(), key=lambda d: d['secuencia'], reverse=True)
         if antes is not None:
             todos = [d for d in todos if d['secuencia'] < antes]
-        return todos[:limite]
+        return [d for d in todos if filtro.admite(d)][:limite]
+
+    def de_orden(self, orden_id):
+        return sorted((d for d in self._todos() if d.get('ordenId') == orden_id), key=lambda d: d['secuencia'])
+
+    def de_mercado(self, codigo, desde, hasta):
+        return sorted((d for d in self._todos()
+                       if d['tipo'] in TIPOS_MERCADO and mercado_de(d) == codigo.upper()
+                       and desde <= datetime.fromisoformat(d['ocurridoEn']) <= hasta),
+                      key=lambda d: d['secuencia'])
 
     def alterar(self, secuencia, cambio):
         """Edición "a mano" de un documento, como haría alguien con permisos de superusuario."""

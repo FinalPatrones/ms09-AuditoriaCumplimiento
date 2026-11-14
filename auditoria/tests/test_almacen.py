@@ -1,5 +1,6 @@
 """AlmacenAuditoria contra un cliente de Elasticsearch simulado (forma de las llamadas)."""
 
+from datetime import UTC, datetime
 from unittest import mock
 
 from django.test import SimpleTestCase, override_settings
@@ -71,7 +72,41 @@ class AlmacenTests(SimpleTestCase):
         self.assertEqual(self.almacen.recientes(10), [{'secuencia': 5}])
         self.assertEqual(self.cliente.search.call_args.kwargs['query'], {'match_all': {}})
         self.almacen.recientes(10, antes=5)
-        self.assertEqual(self.cliente.search.call_args.kwargs['query'], {'range': {'secuencia': {'lt': 5}}})
+        self.assertEqual(self.cliente.search.call_args.kwargs['query'], {'match_all': {}})
+        self.assertEqual(self.cliente.search.call_args.kwargs['search_after'], [5])
+        self.assertEqual(self.cliente.search.call_args.kwargs['sort'], [{'secuencia': 'desc'}])
+
+    def test_buscar_con_filtros(self):
+        self.cliente.search.return_value = respuesta()
+        filtro = modulo.FiltroAuditoria(
+            usuario_id='u-1', orden_id='o-1', ticker='AAPL', tipos=('OrdenCreada', 'OrdenEjecutada'),
+            estado='EJECUTADA', desde=datetime(2026, 11, 10, tzinfo=UTC), hasta=datetime(2026, 11, 11, tzinfo=UTC))
+        self.almacen.buscar(filtro, 20, antes=9)
+        kwargs = self.cliente.search.call_args.kwargs
+        self.assertEqual(kwargs['query'], {'bool': {'filter': [
+            {'term': {'usuarioId': 'u-1'}},
+            {'term': {'ordenId': 'o-1'}},
+            {'term': {'ticker': 'AAPL'}},
+            {'terms': {'tipo': ['OrdenCreada', 'OrdenEjecutada']}},
+            {'term': {'estado': 'EJECUTADA'}},
+            {'range': {'ocurridoEn': {'gte': '2026-11-10T00:00:00Z', 'lt': '2026-11-11T00:00:00Z'}}},
+        ]}})
+        self.assertEqual(kwargs['search_after'], [9])
+        self.assertEqual(kwargs['size'], 20)
+        self.assertIn('estado', kwargs['runtime_mappings'])
+
+    def test_de_orden_y_de_mercado(self):
+        self.cliente.search.return_value = respuesta({'secuencia': 1})
+        self.assertEqual(self.almacen.de_orden('o-1'), [{'secuencia': 1}])
+        kwargs = self.cliente.search.call_args.kwargs
+        self.assertEqual(kwargs['query'], {'term': {'ordenId': 'o-1'}})
+        self.assertEqual(kwargs['sort'], [{'secuencia': 'asc'}])
+        desde, hasta = datetime(2026, 11, 10, 15, tzinfo=UTC), datetime(2026, 11, 10, 16, tzinfo=UTC)
+        self.almacen.de_mercado('nasdaq', desde, hasta)
+        filtros = self.cliente.search.call_args.kwargs['query']['bool']['filter']
+        self.assertIn({'term': {'mercado': 'NASDAQ'}}, filtros)
+        self.assertIn({'range': {'ocurridoEn': {'gte': '2026-11-10T15:00:00Z', 'lte': '2026-11-10T16:00:00Z'}}},
+                      filtros)
 
     @override_settings(ELASTICSEARCH_URL='http://db06:9200', ELASTICSEARCH_USUARIO='ms09', ELASTICSEARCH_CLAVE='x',
                        AUDITORIA_PREFIJO_INDICE='auditoria')

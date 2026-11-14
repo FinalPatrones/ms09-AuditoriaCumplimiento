@@ -8,3 +8,6 @@ db.sqlite3
 /media/
 .coverage
 htmlcov/
+
+# Borradores de PR (repositorios/CLAUDE.md §3)
+docs/pr/
