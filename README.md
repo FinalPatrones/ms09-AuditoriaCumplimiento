@@ -108,7 +108,7 @@ La consulta de auditoría debe permitir identificar al usuario de cada operació
 - **No toca el registro histórico.** db06 guarda el evento original intacto; se sanitiza solo la **copia** que sale por la API. El hash sigue siendo el del documento original, así que la verificación de la cadena no cambia.
 - **Compatibilidad.** La respuesta conserva `datosCompletos` (ahora siempre `false`, porque los datos personales están restringidos para todos) y añade `datoPersonalVisible: "cedula"`. La trazabilidad (timestamps, acción, recurso, estado, correlaciones, hashes) queda intacta.
 
-Las pruebas de verificación de esta restricción se ejecutaron contra el servidor `ubuntu@172.195.105.49` por SSH, de forma no destructiva: **no se modificó ni creó nada en el servidor** (solo consultas de lectura a los endpoints de auditoría a través de inf01).
+Las pruebas de verificación de esta restricción se ejecutaron contra el servidor `ubuntu@172.195.105.49` por SSH, de forma no destructiva: **no se modificó ni creó nada en el servidor** (solo consultas de lectura a los endpoints de auditoría a través de inf01). El script `pruebas/restriccion_datos_sensibles.sh` inicia sesión como oficial de cumplimiento y como administrador, consulta `/api/auditoria/eventos` y comprueba que `datosCompletos` es `false`, que `datoPersonalVisible` es `cedula`, y que ningún dato personal distinto de la cédula viaja en claro (el `evento` real trae, por ejemplo, `direccion` como `"***"`). Las credenciales se pasan por variables de entorno; el script no las guarda.
 
 ### Prueba de integridad a mano
 
