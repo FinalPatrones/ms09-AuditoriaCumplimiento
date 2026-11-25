@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "ms09 Auditoría y Cumplimiento",
-    "description": "Pruebas de integración de ms09 (S6-06, AUD-172): filtros de /auditoria/eventos, traza de una orden y permisos por rol. Requiere ms09 con un Elasticsearch sembrado con postman/sembrar_auditoria.py (ver docs/apuntes/2026-11-14-traza-orden-y-filtros.md). Contra el servicio directo (baseUrl=http://localhost:8109) se envían X-Usuario-Id y X-Usuario-Roles como lo haría inf01.",
+    "description": "Pruebas de integración de ms09 (S6-06, AUD-172; restricción de datos sensibles S7-06): filtros de /auditoria/eventos, traza de una orden, permisos por rol y restricción de datos personales a la cédula. Requiere ms09 con un Elasticsearch sembrado con postman/sembrar_auditoria.py (ver docs/apuntes/2026-11-14-traza-orden-y-filtros.md). Contra el servicio directo (baseUrl=http://localhost:8109) se envían X-Usuario-Id y X-Usuario-Roles como lo haría inf01.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -38,7 +38,7 @@
         "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
       "event": [{ "listen": "test", "script": { "exec": [
         "const d = pm.response.json();",
-        "pm.test('200 con datos completos', () => { pm.response.to.have.status(200); pm.expect(d.datosCompletos).to.be.true; });",
+        "pm.test('200 con datos personales restringidos (S7-06)', () => { pm.response.to.have.status(200); pm.expect(d.datosCompletos).to.be.false; pm.expect(d.datoPersonalVisible).to.eql('cedula'); });",
         "pm.test('solo AAPL de esos tipos, más reciente primero', () => pm.expect(d.eventos.map(e => e.tipo)).to.eql(['OrdenEjecutada', 'OrdenCreada']));"
       ] } }]
     },
@@ -60,13 +60,24 @@
       ] } }]
     },
     {
-      "name": "Administrador ve datos personales enmascarados",
+      "name": "Oficial de cumplimiento: solo la cédula, el resto de PII oculto (S7-06)",
+      "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?tipo=UsuarioRegistrado&usuario={{usuario}}",
+        "header": [{ "key": "X-Usuario-Id", "value": "oficial-1" }, { "key": "X-Usuario-Roles", "value": "OFICIAL_CUMPLIMIENTO" }] },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "const d = pm.response.json();",
+        "pm.test('datosCompletos false y datoPersonalVisible cedula', () => { pm.expect(d.datosCompletos).to.be.false; pm.expect(d.datoPersonalVisible).to.eql('cedula'); });",
+        "pm.test('la cédula se expone', () => pm.expect(d.eventos[0].evento.identificacion.numeroDocumento).to.eql('1012345678'));",
+        "pm.test('correo, nombre, teléfono y contraseña ocultos; usuarioId visible', () => { const e = d.eventos[0].evento; pm.expect(e.correo).to.eql('***'); pm.expect(e.nombre).to.eql('***'); pm.expect(e.telefono).to.eql('***'); pm.expect(e.contrasena).to.eql('***'); pm.expect(e.identificacion.tipoDocumento).to.eql('***'); pm.expect(e.usuarioId).to.eql(pm.variables.get('usuario')); });"
+      ] } }]
+    },
+    {
+      "name": "Administrador recibe el mismo contrato restringido (S7-06)",
       "request": { "method": "GET", "url": "{{baseUrl}}/auditoria/eventos?tipo=UsuarioRegistrado&usuario={{usuario}}",
         "header": [{ "key": "X-Usuario-Id", "value": "admin-1" }, { "key": "X-Usuario-Roles", "value": "ADMINISTRADOR" }] },
       "event": [{ "listen": "test", "script": { "exec": [
         "const d = pm.response.json();",
         "pm.test('datosCompletos false', () => pm.expect(d.datosCompletos).to.be.false);",
-        "pm.test('correo y nombre ocultos, usuarioId visible', () => { const e = d.eventos[0].evento; pm.expect(e.correo).to.eql('***'); pm.expect(e.nombre).to.eql('***'); pm.expect(e.usuarioId).to.eql(pm.variables.get('usuario')); });"
+        "pm.test('solo la cédula; correo, nombre y contraseña ocultos; usuarioId visible', () => { const e = d.eventos[0].evento; pm.expect(e.identificacion.numeroDocumento).to.eql('1012345678'); pm.expect(e.correo).to.eql('***'); pm.expect(e.nombre).to.eql('***'); pm.expect(e.contrasena).to.eql('***'); pm.expect(e.usuarioId).to.eql(pm.variables.get('usuario')); });"
       ] } }]
     },
     {

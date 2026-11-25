@@ -10,9 +10,9 @@
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| GET | `/auditoria/eventos?limite&antes&usuario&orden&ticker&tipo&estado&desde&hasta` | JWT · `OFICIAL_CUMPLIMIENTO` (completo) o `ADMINISTRADOR` (datos personales enmascarados) | **Implementado (S5-03, filtros S6-06):** registros del más reciente al más antiguo, paginados con `search_after` sobre la secuencia. |
+| GET | `/auditoria/eventos?limite&antes&usuario&orden&ticker&tipo&estado&desde&hasta` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S5-03, filtros S6-06; S7-06 restringe los datos personales a la cédula):** registros del más reciente al más antiguo, paginados con `search_after` sobre la secuencia. |
 | GET | `/auditoria/cadena/verificacion` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S5-03):** verifica el encadenamiento por hash de todo el registro. |
-| GET | `/auditoria/ordenes/{id}/traza` | JWT · `OFICIAL_CUMPLIMIENTO` (completo) o `ADMINISTRADOR` (enmascarado) | **Implementado (S6-06):** trazabilidad completa de una orden con sus condiciones de mercado. |
+| GET | `/auditoria/ordenes/{id}/traza` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S6-06; S7-06 restringe los datos personales a la cédula):** trazabilidad completa de una orden con sus condiciones de mercado. |
 | GET | `/auditoria/usuarios/{id}/actividad?dias=30` | JWT · legal/cumplimiento | Actividad del usuario y métricas frente al promedio. |
 | POST | `/auditoria/reportes` | JWT · legal/cumplimiento | Genera un reporte de auditoría. |
 | GET | `/auditoria/reportes/{id}` | JWT · legal/cumplimiento | Descarga el reporte. |
@@ -35,7 +35,9 @@
 
 ### Auditoría: filtros y traza de una orden (S6-06, AUD-172)
 
-**Acceso.** El oficial de cumplimiento (rol legal) ve los eventos completos. El administrador también consulta, para soporte operativo, pero los datos personales del evento (nombres, correo, teléfono, documento, dirección, fecha de nacimiento, IP…) llegan como `"***"`; los identificadores internos (`usuarioId`, `ordenId`) se conservan. Toda respuesta trae `datosCompletos: true|false`. Otro rol: 403.
+**Acceso.** Consultan el oficial de cumplimiento (rol legal) y el administrador (soporte operativo). Otro rol: 403.
+
+**Datos personales (S7-06).** De los datos personales del usuario, la respuesta solo expone la **cédula** (`numeroDocumento`); el resto (nombres, correo, teléfono, tipo de documento, dirección, fecha de nacimiento, países, IP…) y cualquier secreto (contraseñas, tokens, claves) llegan como `"***"`, tanto en los campos estructurados como dentro de `evento`, a cualquier profundidad. Los identificadores internos (`usuarioId`, `ordenId`, `eventId`, `actorId`) se conservan para la trazabilidad. Esta restricción aplica **a todos los roles** (el oficial de cumplimiento también); el rol solo decide el acceso. Toda respuesta trae `datosCompletos` (siempre `false`) y `datoPersonalVisible: "cedula"`.
 
 **`GET /auditoria/eventos`**: filtros opcionales y combinables (AND):
 
@@ -67,8 +69,8 @@
                 "mercado": { "mercadoCodigo": "NASDAQ", "encolada": true, "montoEstimado": "1150.00" } } ],
   "condicionesMercado": [ { "tipo": "MercadoAbierto", "ocurridoEn": "…", "secuencia": 20,
                             "detalle": { "mercadoCodigo": "NASDAQ" } } ],
-  "eventos": [ "…registros completos de la orden, como en /auditoria/eventos…" ],
-  "datosCompletos": true }
+  "eventos": [ "…registros de la orden, como en /auditoria/eventos (solo la cédula; el resto PII como ***)…" ],
+  "datosCompletos": false, "datoPersonalVisible": "cedula" }
 ```
 
 - `etapa`: `CREACION`, `VALIDACION` (confirmación y reserva: `PENDIENTE`, firma del comisionista), `ENVIO`, `EJECUCION` (parcial o total), `REVISION`, `RECHAZO`, `CANCELACION` (incluye vencida) u `OTRO`. Se ordenan por `ocurridoEn` y, a igual fecha, por etapa (la confirmación y la creación salen de la misma transacción de ms04 y pueden encadenarse al revés).

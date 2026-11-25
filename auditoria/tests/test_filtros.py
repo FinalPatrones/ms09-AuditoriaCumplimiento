@@ -6,7 +6,7 @@ from django.test import SimpleTestCase
 
 from auditoria.almacen import FiltroAuditoria, estado_de, mercado_de
 from auditoria.consumidor import Consumidor
-from auditoria.privacidad import OCULTO, enmascarar, es_personal
+from auditoria.privacidad import OCULTO, enmascarar, es_cedula, es_personal, es_secreto, sanitizar
 from auditoria.registro import Registrador
 
 from .apoyo import AlmacenMemoria, CanalFalso, Metodo, cuerpo, sobre
@@ -27,7 +27,9 @@ class ConEventos(SimpleTestCase):
         consumidor = Consumidor(Registrador(self.almacen), espera_error=0)
         eventos = [
             sobre('UsuarioRegistrado', minutos=0, productor='ms01', usuarioId=ANA, correo='ana@ejemplo.com',
-                  nombre='Ana', telefono='+573000000000'),
+                  nombre='Ana', telefono='+573000000000',
+                  identificacion={'tipoDocumento': 'CC', 'numeroDocumento': '1012345678'},
+                  contrasena='Secreta12345', token='jwt.secreto', direccion={'linea': 'Calle 1', 'ciudad': 'Bogotá'}),
             sobre('MercadoCerrado', minutos=1, productor='ms02', mercadoCodigo='NASDAQ'),
             sobre('OrdenCreada', minutos=2, ordenId=ORDEN_A, usuarioId=ANA, ticker='AAPL', mercadoCodigo='NASDAQ',
                   encolada=True),
@@ -102,16 +104,33 @@ class PermisosTests(ConEventos):
         self.assertEqual(self.client.get('/auditoria/eventos', **INVERSIONISTA).status_code, 403)
         self.assertEqual(self.client.get(f'/auditoria/ordenes/{ORDEN_A}/traza', **INVERSIONISTA).status_code, 403)
 
-    def test_oficial_ve_datos_personales_completos(self):
+    def test_oficial_solo_ve_la_cedula_como_dato_personal(self):
+        """S7-06: ni siquiera el oficial de cumplimiento ve PII distinta de la cédula."""
         datos = self.client.get(f'/auditoria/eventos?usuario={ANA}&tipo=UsuarioRegistrado', **OFICIAL).json()
-        self.assertTrue(datos['datosCompletos'])
-        self.assertEqual(datos['eventos'][0]['evento']['correo'], 'ana@ejemplo.com')
+        self.assertFalse(datos['datosCompletos'])
+        self.assertEqual(datos['datoPersonalVisible'], 'cedula')
+        evento = datos['eventos'][0]['evento']
+        # La cédula (numeroDocumento) es el único dato personal visible.
+        self.assertEqual(evento['identificacion']['numeroDocumento'], '1012345678')
+        # El resto de PII y los secretos salen ocultos, también anidados.
+        self.assertEqual(evento['correo'], OCULTO)
+        self.assertEqual(evento['nombre'], OCULTO)
+        self.assertEqual(evento['telefono'], OCULTO)
+        self.assertEqual(evento['contrasena'], OCULTO)
+        self.assertEqual(evento['token'], OCULTO)
+        self.assertEqual(evento['identificacion']['tipoDocumento'], OCULTO)
+        self.assertEqual(evento['direccion'], OCULTO)
+        # Los identificadores internos se conservan (trazabilidad).
+        self.assertEqual(datos['eventos'][0]['usuarioId'], ANA)
+        self.assertEqual(evento['usuarioId'], ANA)
 
-    def test_administrador_ve_datos_personales_enmascarados(self):
+    def test_administrador_recibe_el_mismo_contrato_restringido(self):
         datos = self.client.get(f'/auditoria/eventos?usuario={ANA}&tipo=UsuarioRegistrado', **ADMIN).json()
         self.assertFalse(datos['datosCompletos'])
         evento = datos['eventos'][0]['evento']
+        self.assertEqual(evento['identificacion']['numeroDocumento'], '1012345678')
         self.assertEqual((evento['correo'], evento['nombre'], evento['telefono']), (OCULTO, OCULTO, OCULTO))
+        self.assertEqual(evento['contrasena'], OCULTO)
         self.assertEqual(datos['eventos'][0]['usuarioId'], ANA)
         self.assertEqual(evento['usuarioId'], ANA)
 
@@ -127,7 +146,9 @@ class TrazaVistaTests(ConEventos):
         # Solo el mercado de la orden (NASDAQ) dentro de su ventana; el NYSE no entra.
         self.assertEqual([(c['tipo'], c['detalle']['mercadoCodigo']) for c in datos['condicionesMercado']],
                          [('MercadoAbierto', 'NASDAQ')])
-        self.assertTrue(datos['datosCompletos'])
+        # S7-06: la traza también viene restringida (solo la cédula) para todos los roles.
+        self.assertFalse(datos['datosCompletos'])
+        self.assertEqual(datos['datoPersonalVisible'], 'cedula')
 
     def test_orden_sin_eventos_responde_404(self):
         respuesta = self.client.get('/auditoria/ordenes/cccccccc-cccc-4ccc-8ccc-cccccccccccc/traza', **OFICIAL)
@@ -163,10 +184,47 @@ class FuncionesTests(SimpleTestCase):
     def test_filtro_vacio_es_match_all(self):
         self.assertEqual(FiltroAuditoria().consulta(), {'match_all': {}})
 
-    def test_enmascarar(self):
-        self.assertTrue(es_personal('numero_documento'))
+    def test_la_cedula_es_el_unico_dato_personal_visible(self):
+        # La cédula no se considera PII a ocultar: es el único dato personal expuesto (S7-06).
+        self.assertTrue(es_cedula('numero_documento'))
+        self.assertTrue(es_cedula('cedula'))
+        self.assertFalse(es_personal('numeroDocumento'))
+        self.assertFalse(es_personal('cedula'))
+        # Identificadores internos: no son PII.
         self.assertFalse(es_personal('usuarioId'))
-        original = {'correo': 'a@b.co', 'datos': [{'Telefono': '1', 'ticker': 'AAPL'}], 'nombre': None}
-        self.assertEqual(enmascarar(original),
-                         {'correo': OCULTO, 'datos': [{'Telefono': OCULTO, 'ticker': 'AAPL'}], 'nombre': None})
+        # El tipo de documento y el resto de PII sí se ocultan.
+        self.assertTrue(es_personal('tipoDocumento'))
+        self.assertTrue(es_personal('correo'))
+        self.assertTrue(es_personal('telefono'))
+        self.assertTrue(es_personal('direccion'))
+
+    def test_secretos_se_ocultan_por_subcadena(self):
+        self.assertTrue(es_secreto('contrasena'))
+        self.assertTrue(es_secreto('password'))
+        self.assertTrue(es_secreto('accessToken'))
+        self.assertTrue(es_secreto('apiKey'))
+        self.assertTrue(es_personal('refreshToken'))
+        self.assertFalse(es_secreto('ticker'))
+
+    def test_sanitizar_deja_la_cedula_y_oculta_el_resto(self):
+        original = {
+            'correo': 'a@b.co',
+            'numeroDocumento': '1012345678',
+            'identificacion': {'tipoDocumento': 'CC', 'numeroDocumento': '900900900'},
+            'datos': [{'Telefono': '1', 'ticker': 'AAPL', 'contrasena': 'x'}],
+            'nombre': None,
+            'usuarioId': 'u-1',
+        }
+        self.assertEqual(sanitizar(original), {
+            'correo': OCULTO,
+            'numeroDocumento': '1012345678',
+            'identificacion': {'tipoDocumento': OCULTO, 'numeroDocumento': '900900900'},
+            'datos': [{'Telefono': OCULTO, 'ticker': 'AAPL', 'contrasena': OCULTO}],
+            'nombre': None,
+            'usuarioId': 'u-1',
+        })
+        # No muta la entrada.
         self.assertEqual(original['correo'], 'a@b.co')
+
+    def test_enmascarar_es_alias_de_sanitizar(self):
+        self.assertIs(enmascarar, sanitizar)

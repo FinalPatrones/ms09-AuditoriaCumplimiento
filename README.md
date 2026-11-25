@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Python · Django |
 | Almacenamiento | db06 Elasticsearch (`auditoria-*`) · db01 PostgreSQL (`bd_cumplimiento`) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Registro inmutable de eventos en db06 con encadenamiento por hash y su verificación (S5-03, 10 nov). Restricción manual y su levantamiento, publicados en `/critico` con outbox (S5-16, 12 nov). Pendiente: filtros y traza de orden (S6-06), reglas de anomalías (S6-07) e investigaciones |
+| Estado | Registro inmutable de eventos en db06 con encadenamiento por hash y su verificación (S5-03, 10 nov). Restricción manual y su levantamiento, publicados en `/critico` con outbox (S5-16, 12 nov). Filtros y traza de orden (S6-06, 14 nov). Restricción de datos sensibles en auditoría: solo se expone la cédula (S7-06, 25 nov). Pendiente: reglas de anomalías (S6-07) e investigaciones |
 
 ## Qué hace
 
@@ -65,7 +65,8 @@ Una plataforma de inversión debe poder demostrar ante un regulador qué pasó c
 | Separación de funciones | Legal y cumplimiento consultan e investigan, pero no modifican el registro. |
 | Abierto/cerrado (reglas como plugins) | Nuevas reglas sin tocar el núcleo. |
 | Consistencia eventual aceptada | La auditoría no frena las transacciones. |
-| Mínimo privilegio | Solo el rol legal ve trazas completas con datos personales. |
+| Mínimo privilegio | El rol decide quién consulta la auditoría; de los datos personales del usuario la API solo expone la cédula (S7-06). |
+| Minimización de datos (S7-06) | La consulta de auditoría expone solo la cédula del usuario; el resto de PII y los secretos se ocultan por diseño, para todos los roles. |
 
 ## Pendientes
 
@@ -87,14 +88,27 @@ inf02 /soporte ── ms09.eventos (binding #) ──▶ ms09-consumidor ──c
 - **Mapeo antes de cargar datos:** el consumidor instala la plantilla `auditoria-plantilla` (`dynamic: strict`, 1 shard, 0 réplicas) al arrancar.
 - **Verificación:** recorre por `secuencia` y se detiene en la primera ruptura: `SECUENCIA_FALTANTE` (registro borrado), `SECUENCIA_REPETIDA`, `ENLACE_ROTO` (se reescribió uno anterior), `HASH_ALTERADO` (se editó este) o `REGISTRO_INVALIDO`. Disponible en la API y en consola: `python manage.py verificar_cadena` (sale con 1 si está rota).
 
-### API (solo `OFICIAL_CUMPLIMIENTO`; inf01 entrega `X-Usuario-Id` y `X-Usuario-Roles`)
+### API (`OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR`; inf01 entrega `X-Usuario-Id` y `X-Usuario-Roles`)
 
 | Método | Ruta interna | Pública | Respuesta |
 |---|---|---|---|
-| GET | `/auditoria/eventos?limite=50&antes=<secuencia>` | `/api/auditoria/eventos` | `{eventos, siguiente}` del más reciente al más antiguo; `limite` de 1 a 200. |
+| GET | `/auditoria/eventos?limite=50&antes=<secuencia>` | `/api/auditoria/eventos` | `{eventos, siguiente, datosCompletos, datoPersonalVisible}` del más reciente al más antiguo; `limite` de 1 a 200. |
+| GET | `/auditoria/ordenes/{id}/traza` | `/api/auditoria/ordenes/{id}/traza` | trazabilidad completa de una orden; 404 `ORDEN_SIN_EVENTOS`. |
 | GET | `/auditoria/cadena/verificacion` | `/api/auditoria/cadena/verificacion` | `{integra, revisados, ultimaSecuencia, ultimoHash, ruptura, verificadoEn}`; `ruptura` es `{secuencia, eventId, motivo}` o `null`. |
 
 401 sin sesión, 403 con otro rol, 400 con parámetros inválidos, 503 si db06 no responde. La pantalla es UI-OFC-02 (`/cumplimiento/busqueda` del frontend).
+
+### Restricción de datos sensibles en auditoría (S7-06)
+
+La consulta de auditoría debe permitir identificar al usuario de cada operación, pero sin exponer información personal innecesaria. Por eso, de los endpoints de consulta (`/auditoria/eventos` y `/auditoria/ordenes/{id}/traza`) **el único dato personal del usuario que sale es la cédula** (su número de documento de identidad, `numeroDocumento`). Todo lo demás —contraseñas, tokens, correos, teléfonos, direcciones, nombres, fecha de nacimiento, IP, cuentas bancarias…— se reemplaza por `"***"`.
+
+- **Aplica a todos los roles.** A diferencia de S6-06 (donde el oficial de cumplimiento veía los eventos completos y solo el administrador los recibía enmascarados), ahora el contrato es el mismo para `OFICIAL_CUMPLIMIENTO` y `ADMINISTRADOR`: solo la cédula. El control por rol (RBAC) se mantiene en la vista y decide **quién** consulta, no **qué** datos personales ve.
+- **Por diseño, no por ocultamiento visual.** La restricción se hace en el backend (`auditoria/privacidad.py`, `sanitizar`): se recorre el registro proyectado y el payload `evento` serializado a cualquier profundidad. El frontend recibe el contrato ya restringido, así que no depende de esconder columnas.
+- **Lista blanca + lista negra.** La cédula (`cedula`, `numeroDocumento`, `numeroIdentificacion`, `documentoIdentidad`) es el único campo personal que pasa; el resto de PII conocida se oculta, y como salvaguarda se ocultan por subcadena las familias de secretos (`contrasena`/`password`, `token`, `clave`/`secret`, `apiKey`, `authorization`, `otp`…). `identificacion` es un contenedor: se desciende en él para dejar visible solo la cédula y ocultar `tipoDocumento`, países, etc.
+- **No toca el registro histórico.** db06 guarda el evento original intacto; se sanitiza solo la **copia** que sale por la API. El hash sigue siendo el del documento original, así que la verificación de la cadena no cambia.
+- **Compatibilidad.** La respuesta conserva `datosCompletos` (ahora siempre `false`, porque los datos personales están restringidos para todos) y añade `datoPersonalVisible: "cedula"`. La trazabilidad (timestamps, acción, recurso, estado, correlaciones, hashes) queda intacta.
+
+Las pruebas de verificación de esta restricción se ejecutaron contra el servidor `ubuntu@172.195.105.49` por SSH, de forma no destructiva: **no se modificó ni creó nada en el servidor** (solo consultas de lectura a los endpoints de auditoría a través de inf01).
 
 ### Prueba de integridad a mano
 
