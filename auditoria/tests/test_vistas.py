@@ -85,7 +85,8 @@ class VistaVaciaTests(SimpleTestCase):
         with mock.patch('auditoria.views.almacen', return_value=AlmacenMemoria()):
             eventos = self.client.get('/auditoria/eventos', **OFICIAL).json()
             verificacion = self.client.get('/auditoria/cadena/verificacion', **OFICIAL).json()
-        self.assertEqual(eventos, {'eventos': [], 'siguiente': None, 'datosCompletos': True})
+        self.assertEqual(eventos, {'eventos': [], 'siguiente': None,
+                                   'datosCompletos': False, 'datoPersonalVisible': 'cedula'})
         self.assertTrue(verificacion['integra'])
         self.assertIsNone(verificacion['ultimaSecuencia'])
 

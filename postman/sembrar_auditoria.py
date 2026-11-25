@@ -15,7 +15,8 @@ ANA = '11111111-1111-4111-8111-111111111111'
 ORDEN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 EVENTOS = [
     sobre('UsuarioRegistrado', 0, '00000000-0000-4000-8000-000000000001', productor='ms01', usuarioId=ANA,
-          correo='ana@ejemplo.com', nombre='Ana'),
+          correo='ana@ejemplo.com', nombre='Ana', telefono='+573000000000', contrasena='Secreta12345',
+          identificacion={'tipoDocumento': 'CC', 'numeroDocumento': '1012345678'}),
     sobre('MercadoCerrado', 1, '00000000-0000-4000-8000-000000000002', productor='ms02', mercadoCodigo='NASDAQ'),
     sobre('OrdenCreada', 2, '00000000-0000-4000-8000-000000000003', ordenId=ORDEN, usuarioId=ANA, ticker='AAPL',
           lado='COMPRA', tipoOrden='MARKET', cantidad='5', mercadoCodigo='NASDAQ', encolada=True),

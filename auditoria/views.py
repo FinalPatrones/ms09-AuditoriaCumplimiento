@@ -13,8 +13,11 @@ modifica desde la API (separación de funciones).
 - ``GET /auditoria/cadena/verificacion``: recorre la cadena y dice si está íntegra o
   dónde se rompió.
 
-Acceso: el oficial de cumplimiento (rol legal) ve los eventos completos; el
-administrador los consulta con los datos personales enmascarados (``privacidad``).
+Acceso (RBAC): consultan el oficial de cumplimiento (rol legal) y el administrador; el
+rol decide *quién* entra, no *qué* datos personales ve. Desde S7-06 la respuesta solo
+expone la **cédula** del usuario como dato personal; el resto de PII y los secretos se
+ocultan por diseño para todos los roles (``privacidad.sanitizar``), en los campos
+estructurados y dentro del ``evento`` serializado.
 """
 
 import logging
@@ -30,13 +33,15 @@ from elasticsearch import ApiError, TransportError
 from . import traza
 from .almacen import AlmacenAuditoria, FiltroAuditoria
 from .cadena import verificar
-from .privacidad import enmascarar
+from .privacidad import sanitizar
 
 log = logging.getLogger(__name__)
 
 ROL_CUMPLIMIENTO = 'OFICIAL_CUMPLIMIENTO'
-# Consulta la auditoría con los datos personales enmascarados (soporte operativo).
+# También consulta la auditoría para soporte operativo (mismo contrato de datos: S7-06).
 ROL_ADMINISTRADOR = 'ADMINISTRADOR'
+# Único dato personal que la API expone del usuario (S7-06).
+DATO_PERSONAL_VISIBLE = 'cedula'
 MAXIMO_TIPOS = 10
 PATRON_TIPO = re.compile(r'^[A-Za-z][A-Za-z0-9]{1,59}$')
 PATRON_TICKER = re.compile(r'^[A-Z0-9][A-Z0-9.\-]{0,14}$')
@@ -56,7 +61,10 @@ def _error(estado: int, codigo: str, mensaje: str) -> JsonResponse:
 
 
 def solo_cumplimiento(vista):
-    """Oficial de cumplimiento (datos completos) o administrador (datos personales ocultos)."""
+    """RBAC: solo el oficial de cumplimiento o el administrador consultan la auditoría.
+
+    El rol decide el acceso, no los datos: desde S7-06 ambos reciben el mismo contrato,
+    con solo la cédula como dato personal (``_publico`` sanitiza siempre)."""
     @wraps(vista)
     def envuelta(request, *args, **kwargs):
         if not request.headers.get('X-Usuario-Id'):
@@ -65,7 +73,6 @@ def solo_cumplimiento(vista):
         if not roles & {ROL_CUMPLIMIENTO, ROL_ADMINISTRADOR}:
             return _error(403, 'SIN_PERMISO',
                           'Solo el oficial de cumplimiento o el administrador consultan la auditoría.')
-        request.datos_completos = ROL_CUMPLIMIENTO in roles
         try:
             return vista(request, *args, **kwargs)
         except (ApiError, TransportError) as exc:
@@ -142,9 +149,12 @@ def _filtro(parametros) -> tuple[FiltroAuditoria | None, dict[str, str]]:
     return FiltroAuditoria(tipos=tipos, **valores), {}
 
 
-def _publico(registro: dict, datos_completos: bool) -> dict:
+def _publico(registro: dict) -> dict:
+    """Proyecta el registro a los campos públicos y lo sanitiza (S7-06): solo la cédula
+    queda visible como dato personal; el resto de PII y los secretos salen como ``***``,
+    incluido el payload ``evento`` serializado, a cualquier profundidad."""
     visible = {campo: registro[campo] for campo in CAMPOS_PUBLICOS if campo in registro}
-    return visible if datos_completos else enmascarar(visible)
+    return sanitizar(visible)
 
 
 @require_GET
@@ -162,9 +172,12 @@ def eventos(request):
     registros = almacen().buscar(filtro, limite, antes)
     siguiente = registros[-1]['secuencia'] if len(registros) == limite and registros[-1]['secuencia'] > 1 else None
     return JsonResponse({
-        'eventos': [_publico(r, request.datos_completos) for r in registros],
+        'eventos': [_publico(r) for r in registros],
         'siguiente': siguiente,
-        'datosCompletos': request.datos_completos,
+        # Compatibilidad: el contrato sigue trayendo datosCompletos. Desde S7-06 los datos
+        # personales se restringen para todos los roles (solo la cédula), así que es False.
+        'datosCompletos': False,
+        'datoPersonalVisible': DATO_PERSONAL_VISIBLE,
     })
 
 
@@ -179,10 +192,12 @@ def traza_orden(request, orden_id):
     codigo, limites = traza.mercado(registros), traza.ventana(registros)
     eventos_mercado = fuente.de_mercado(codigo, *limites) if codigo and limites else []
     resultado = traza.armar(orden, registros, eventos_mercado)
-    resultado['eventos'] = [_publico(r, request.datos_completos) for r in registros]
-    resultado['datosCompletos'] = request.datos_completos
-    if not request.datos_completos:
-        resultado = enmascarar(resultado)
+    resultado['eventos'] = [_publico(r) for r in registros]
+    # Sanitiza toda la traza (orden, etapas, condiciones de mercado y eventos) para todos
+    # los roles: solo la cédula queda visible como dato personal (S7-06).
+    resultado = sanitizar(resultado)
+    resultado['datosCompletos'] = False
+    resultado['datoPersonalVisible'] = DATO_PERSONAL_VISIBLE
     return JsonResponse(resultado)
 
 
