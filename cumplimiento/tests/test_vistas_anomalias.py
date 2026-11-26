@@ -22,16 +22,16 @@ def cabeceras(roles, usuario=OFICIAL):
 
 CEDULA_USUARIO = '1012345678'
 
-# La cédula sale de la cadena de auditoría (db06). En las pruebas se simula para no tocar
-# Elasticsearch (ni al detectar/abrir casos en setUp, ni al serializar): solo el usuario de
-# la anomalía principal (USUARIO) tiene cédula; el resto, cadena vacía.
+# La cédula se resuelve contra ms01 (cedula_de). En las pruebas se simula para no hacer
+# red (ni al detectar/abrir casos en setUp, ni al serializar las anomalías): solo el usuario
+# de la anomalía principal (USUARIO) tiene cédula; el resto, cadena vacía.
 _CEDULAS = {uuid.UUID(USUARIO): CEDULA_USUARIO}
 
 
 class AlertasTests(TestCase):
     def setUp(self):
         # El parche se inicia antes de procesar: detectar una anomalía puede abrir un caso,
-        # que resolvería la cédula en db06 (Elasticsearch) y colgaría la prueba.
+        # que resolvería la cédula contra ms01 (red) y colgaría/ralentizaría la prueba.
         parche = mock.patch('cumplimiento.casos.cedula_de', side_effect=lambda uid: _CEDULAS.get(uid, ''))
         parche.start()
         self.addCleanup(parche.stop)

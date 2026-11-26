@@ -69,37 +69,24 @@ class TransicionInvalida(Exception):
 
 
 def cedula_de(usuario_id: uuid.UUID) -> str:
-    """La cédula del usuario según la cadena de auditoría (``UsuarioRegistrado`` o
-    ``DatosIdentificacionActualizados``), o ``''`` si no está o db06 no responde. Es el
-    único dato personal que ms09 muestra (S7-06)."""
-    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria.views
-    from auditoria.almacen import AlmacenAuditoria, FiltroAuditoria
-    try:
-        registros = AlmacenAuditoria.desde_settings().buscar(FiltroAuditoria(
-            usuario_id=str(usuario_id), tipos=('DatosIdentificacionActualizados', 'UsuarioRegistrado')), 5)
-    except Exception as exc:  # pylint: disable=broad-exception-caught  # la cédula es opcional
-        log.warning('No se pudo leer la cédula del usuario %s en db06: %s', usuario_id, type(exc).__name__)
-        return ''
-    for registro in registros:
-        cedula = _buscar_cedula(registro.get('evento'))
-        if cedula:
-            return cedula[:30]
-    return ''
+    """La cédula del usuario pedida a ms01, o ``''`` si no la tiene o ms01 no responde.
 
-
-def _buscar_cedula(valor) -> str:
-    if isinstance(valor, dict):
-        if isinstance(valor.get('numeroDocumento'), str):
-            return valor['numeroDocumento']
-        return next((c for c in map(_buscar_cedula, valor.values()) if c), '')
-    return ''
+    Es la **misma fuente que el registro de auditoría** (S7-06, opción B):
+    ``GET /interno/usuarios/{id}/datos-broker`` resuelto por ``auditoria.identidad_ms01``.
+    Así la cédula sale igual en los tres módulos del oficial (búsqueda, alertas y casos).
+    Es el único dato personal que ms09 muestra; nunca viaja por los eventos."""
+    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria al cargar
+    from auditoria.identidad_ms01 import obtener_cedula
+    datos = obtener_cedula(str(usuario_id))
+    return (datos or {}).get('numeroDocumento', '')[:30] if datos else ''
 
 
 class ResolutorCedulas:
-    """Resuelve cédulas por ``usuario_id`` sin repetir lecturas a db06 en una misma petición.
+    """Resuelve cédulas por ``usuario_id`` sin repetir el trabajo en una misma petición.
 
-    La cédula es el único dato personal que ms09 muestra (S7-06) y sale de la cadena de
-    auditoría (``cedula_de``). Cachea también el ``''`` de los que no la tienen."""
+    Centraliza la resolución en ``cedula_de`` (ms01) y cachea el resultado por usuario
+    (incluido el ``''`` de los que no la tienen), así una lista de N anomalías de K
+    usuarios hace K resoluciones."""
 
     def __init__(self):
         self._cache: dict[uuid.UUID, str] = {}
@@ -111,43 +98,35 @@ class ResolutorCedulas:
 
 
 def usuarios_con_cedula(cedula: str) -> list[uuid.UUID]:
-    """``usuario_id`` cuya cédula es ``cedula``, según la cadena de auditoría (db06).
+    """``usuario_id`` cuya cédula es ``cedula``, para filtrar las alertas por cédula.
 
-    Para filtrar anomalías por cédula: ``Anomalia`` no guarda el documento (solo
-    ``usuario_id``), así que se traduce la cédula a los usuarios que la tienen en sus
-    eventos ``UsuarioRegistrado`` / ``DatosIdentificacionActualizados``. Tolerante a fallos:
-    si db06 no responde devuelve ``[]`` (el filtro no encuentra a nadie, sin romper la vista).
+    ``Anomalia`` solo guarda ``usuario_id`` y ms01 no ofrece búsqueda inversa
+    (documento → usuario), así que se toman los usuarios que aparecen en la cadena de
+    auditoría (db06), se resuelve su cédula en ms01 (con caché por usuario) y se devuelven
+    los que coinciden. Tolerante a fallos: si db06 o ms01 no responden, lo que no se pueda
+    resolver simplemente no entra. Acotado por ``CEDULA_BUSQUEDA_MAXIMA``.
     """
     cedula = (cedula or '').strip()
     if not cedula:
         return []
-    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria.views
-    from auditoria.almacen import AlmacenAuditoria, FiltroAuditoria
+    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria al cargar
+    from auditoria.almacen import AlmacenAuditoria
     try:
-        registros = AlmacenAuditoria.desde_settings().buscar(FiltroAuditoria(
-            tipos=('DatosIdentificacionActualizados', 'UsuarioRegistrado')), settings.CEDULA_BUSQUEDA_MAXIMA)
-    except Exception as exc:  # pylint: disable=broad-exception-caught  # la cédula es opcional
-        log.warning('No se pudo buscar la cédula %s en db06: %s', cedula[:4], type(exc).__name__)
+        registros = AlmacenAuditoria.desde_settings().recientes(settings.CEDULA_BUSQUEDA_MAXIMA)
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # el filtro es opcional
+        log.warning('No se pudieron listar usuarios para la cédula %s: %s', cedula[:4], type(exc).__name__)
         return []
+    resolutor = ResolutorCedulas()
     encontrados: list[uuid.UUID] = []
     vistos: set[uuid.UUID] = set()
     for registro in registros:
-        if _buscar_cedula(registro.get('evento')) != cedula:
+        ident = _uuid(registro.get('usuarioId'))
+        if ident is None or ident in vistos:
             continue
-        crudo = registro.get('usuarioId') or _usuario_de(registro.get('evento'))
-        ident = _uuid(crudo)
-        if ident is not None and ident not in vistos:
-            vistos.add(ident)
+        vistos.add(ident)
+        if resolutor.cedula(ident) == cedula:
             encontrados.append(ident)
     return encontrados
-
-
-def _usuario_de(valor) -> str | None:
-    if isinstance(valor, dict):
-        if isinstance(valor.get('usuarioId'), str):
-            return valor['usuarioId']
-        return next((u for u in map(_usuario_de, valor.values()) if u), None)
-    return None
 
 
 def _uuid(valor) -> uuid.UUID | None:
