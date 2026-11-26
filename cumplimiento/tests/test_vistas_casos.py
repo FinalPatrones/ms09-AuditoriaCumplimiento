@@ -116,6 +116,9 @@ class CasosApiTests(TestCase):
         self.assertEqual(numeros(f'usuario={OTRO}'), [2])
         self.assertEqual(numeros('fraudulentos=true'), [])
         self.assertEqual(numeros('limite=1&pagina=5'), [])
+        # Filtro por cédula (S7-06): la columna numero_documento guarda la cédula del caso.
+        self.assertEqual(sorted(numeros('cedula=1012345678')), [1, 2])
+        self.assertEqual(numeros('cedula=0000000000'), [])
         for consulta in ('estado=X', 'usuario=1', 'limite=0'):
             with self.subTest(consulta):
                 self.assertEqual(self.client.get(f'/cumplimiento/casos-fraude?{consulta}',

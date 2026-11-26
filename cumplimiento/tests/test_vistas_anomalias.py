@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 
 from django.test import TestCase
 
@@ -19,8 +20,21 @@ def cabeceras(roles, usuario=OFICIAL):
     return {'HTTP_X_USUARIO_ID': usuario, 'HTTP_X_USUARIO_ROLES': roles}
 
 
+CEDULA_USUARIO = '1012345678'
+
+# La cédula sale de la cadena de auditoría (db06). En las pruebas se simula para no tocar
+# Elasticsearch (ni al detectar/abrir casos en setUp, ni al serializar): solo el usuario de
+# la anomalía principal (USUARIO) tiene cédula; el resto, cadena vacía.
+_CEDULAS = {uuid.UUID(USUARIO): CEDULA_USUARIO}
+
+
 class AlertasTests(TestCase):
     def setUp(self):
+        # El parche se inicia antes de procesar: detectar una anomalía puede abrir un caso,
+        # que resolvería la cédula en db06 (Elasticsearch) y colgaría la prueba.
+        parche = mock.patch('cumplimiento.casos.cedula_de', side_effect=lambda uid: _CEDULAS.get(uid, ''))
+        parche.start()
+        self.addCleanup(parche.stop)
         configurar('VOLUMEN_ATIPICO', activa=False)
         for i in range(10):
             deteccion.procesar(orden(i * 0.1))
@@ -40,6 +54,17 @@ class AlertasTests(TestCase):
         self.assertEqual(primera['nombreRegla'], 'Ráfaga de órdenes')
         self.assertEqual(primera['restriccion']['origen'], 'AUTOMATICA')
         self.assertIn('Creó 10 órdenes', primera['explicacion'])
+        # S7-06: cada anomalía trae la cédula del usuario (la que no la tiene, None).
+        self.assertEqual(primera['numeroDocumento'], CEDULA_USUARIO)
+        self.assertIsNone(datos['alertas'][1]['numeroDocumento'])
+
+    def test_filtra_por_cedula(self):
+        with mock.patch('cumplimiento.casos.usuarios_con_cedula',
+                        return_value=[uuid.UUID(USUARIO)]) as buscar:
+            datos = self.client.get(f'/cumplimiento/alertas?cedula={CEDULA_USUARIO}',
+                                    **cabeceras('OFICIAL_CUMPLIMIENTO')).json()
+        buscar.assert_called_once_with(CEDULA_USUARIO)
+        self.assertEqual([a['id'] for a in datos['alertas']], [str(self.anomalia.id)])
 
     def test_filtros_y_paginacion(self):
         def ids(consulta):

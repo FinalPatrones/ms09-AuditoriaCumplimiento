@@ -165,3 +165,28 @@ class CedulaTests(TestCase):
     def test_sin_db06_no_falla(self):
         with mock.patch('auditoria.almacen.AlmacenAuditoria.desde_settings', side_effect=ConnectionError):
             self.assertEqual(casos.cedula_de(uuid.UUID(USUARIO)), '')
+
+    def test_resolutor_cachea_por_usuario(self):
+        with mock.patch('cumplimiento.casos.cedula_de', return_value='1012345678') as cedula_de:
+            resolutor = casos.ResolutorCedulas()
+            self.assertEqual(resolutor.cedula(uuid.UUID(USUARIO)), '1012345678')
+            self.assertEqual(resolutor.cedula(uuid.UUID(USUARIO)), '1012345678')
+        cedula_de.assert_called_once_with(uuid.UUID(USUARIO))
+
+    def test_usuarios_con_cedula_traduce_desde_la_cadena(self):
+        otro = '22222222-2222-4222-8222-222222222222'
+        almacen = mock.Mock()
+        almacen.buscar.return_value = [
+            {'usuarioId': USUARIO, 'evento': {'identificacion': {'numeroDocumento': '1012345678'}}},
+            {'usuarioId': otro, 'evento': {'identificacion': {'numeroDocumento': '9999'}}},
+            # Repetido: no se duplica el usuario en el resultado.
+            {'usuarioId': USUARIO, 'evento': {'identificacion': {'numeroDocumento': '1012345678'}}},
+        ]
+        with mock.patch('auditoria.almacen.AlmacenAuditoria.desde_settings', return_value=almacen):
+            self.assertEqual(casos.usuarios_con_cedula('1012345678'), [uuid.UUID(USUARIO)])
+            self.assertEqual(casos.usuarios_con_cedula('9999'), [uuid.UUID(otro)])
+            self.assertEqual(casos.usuarios_con_cedula('0000'), [])
+        # Cédula vacía o db06 caído: lista vacía, sin tocar/estallar.
+        self.assertEqual(casos.usuarios_con_cedula(''), [])
+        with mock.patch('auditoria.almacen.AlmacenAuditoria.desde_settings', side_effect=ConnectionError):
+            self.assertEqual(casos.usuarios_con_cedula('1012345678'), [])
