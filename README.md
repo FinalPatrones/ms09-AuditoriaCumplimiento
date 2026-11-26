@@ -108,6 +108,18 @@ La consulta de auditoría debe permitir identificar al usuario de cada operació
 - **No toca el registro histórico.** db06 guarda el evento original intacto; se sanitiza solo la **copia** que sale por la API. El hash sigue siendo el del documento original, así que la verificación de la cadena no cambia.
 - **Compatibilidad.** La respuesta conserva `datosCompletos` (ahora siempre `false`, porque los datos personales están restringidos para todos) y añade `datoPersonalVisible: "cedula"`. La trazabilidad (timestamps, acción, recurso, estado, correlaciones, hashes) queda intacta.
 
+**De dónde sale la cédula.** El evento `UsuarioRegistrado` **no** trae el documento: por minimización de datos, ms01 guarda la cédula cifrada (AES-GCM) y no la publica en el bus. Para poder identificar al usuario por su cédula, ms09 la pide **bajo demanda** a ms01 por la red backend:
+
+```
+GET http://ms01:8080/interno/usuarios/{usuarioId}/datos-broker  →  identidad.numeroDocumento (descifrado)
+```
+
+- Ese endpoint interno solo existe en la red backend (inf01 responde 404 a `/interno/`) y no lleva JWT. ms09 toma `numeroDocumento` y `tipoDocumento` e ignora el resto.
+- La resolución está en [`auditoria/identidad_ms01.py`](auditoria/identidad_ms01.py) (`ResolutorCedulas`), que **cachea por `usuarioId` durante la petición** (una lista de 50 eventos de 3 usuarios hace 3 llamadas) y reutiliza una sola conexión HTTP.
+- Es un enriquecimiento **opcional y tolerante a fallos**: si ms01 no responde, tarda, da 404 o el usuario no tiene datos de bróker, el campo `cedula` simplemente no aparece y la auditoría se muestra igual (nunca 5xx por culpa de ms01). La cédula se añade a cada registro en el campo `cedula` (`{numeroDocumento, tipoDocumento}`) y, en la traza, también en `orden.cedula`.
+- Se configura con `MS01_URL` (por defecto `http://ms01:8080`) y `MS01_TIMEOUT_SEGUNDOS` (por defecto `3`). El cuerpo de la respuesta de ms01 nunca se registra en los logs.
+- **No se modificó ms01** ni el contrato de sus eventos: la cédula sigue sin viajar por el bus (minimización de datos intacta); solo ms09, con el rol legal, la consulta al mostrar la auditoría.
+
 Las pruebas de verificación de esta restricción se ejecutaron contra el servidor `ubuntu@172.195.105.49` por SSH, de forma no destructiva: **no se modificó ni creó nada en el servidor** (solo consultas de lectura a los endpoints de auditoría a través de inf01). El script `pruebas/restriccion_datos_sensibles.sh` inicia sesión como oficial de cumplimiento y como administrador, consulta `/api/auditoria/eventos` y comprueba que `datosCompletos` es `false`, que `datoPersonalVisible` es `cedula`, y que ningún dato personal distinto de la cédula viaja en claro (el `evento` real trae, por ejemplo, `direccion` como `"***"`). Las credenciales se pasan por variables de entorno; el script no las guarda.
 
 ### Prueba de integridad a mano
@@ -170,6 +182,8 @@ RABBITMQ_PASSWORD=... python manage.py publicar_outbox      # publica en /critic
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_USER`, `ELASTICSEARCH_PASSWORD` | `http://localhost:9200`, vacío, vacío | db06. En la VPS llegan en `ms09.datos.env` (rol `bases_datos` de inf05). |
 | `ELASTICSEARCH_TIMEOUT_SEGUNDOS` | `10` | Tiempo máximo por petición a db06. |
 | `AUDITORIA_PREFIJO_INDICE` | `auditoria` | Índices `auditoria-AAAA.MM`. |
+| `MS01_URL` | `http://ms01:8080` | Identidad: resolver la cédula del usuario en la auditoría (`/interno/usuarios/{id}/datos-broker`, red backend). En la VPS llega en `ms09.datos.env`. |
+| `MS01_TIMEOUT_SEGUNDOS` | `3` | Tiempo máximo por petición a ms01 al resolver la cédula. Si se agota, la auditoría se muestra sin la cédula. |
 | `RABBITMQ_URL_SOPORTE` | se arma con `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | inf02, vhost `/soporte`. |
 | `RABBITMQ_COLA`, `RABBITMQ_PREFETCH` | `ms09.eventos`, `1` | Cola y prefetch del consumidor (dejar en 1: orden de la cadena). |
 | `RABBITMQ_URL_CRITICO` | se arma con `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | inf02, vhost `/critico`: publicador del outbox. En la VPS llega en `ms09.datos.env`. |

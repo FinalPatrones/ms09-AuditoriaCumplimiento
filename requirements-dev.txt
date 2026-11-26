@@ -3,3 +3,5 @@ ruff==0.17.4
 pylint==4.1.3
 pylint-django==2.8.0
 coverage==7.17.2
+# Mock de httpx a nivel de transporte para las pruebas del cliente de ms01 (S7-06).
+respx==0.23.1

@@ -12,6 +12,12 @@
     - `auditoria/views.py`: la sanitización se aplica **siempre** (se quitó la exención del oficial de cumplimiento, `request.datos_completos`). El contrato devuelve `datosCompletos: false` (compatibilidad) y `datoPersonalVisible: "cedula"`. RBAC intacto en `solo_cumplimiento` (OFICIAL_CUMPLIMIENTO o ADMINISTRADOR; otro rol 403).
     - Frontend (`core/auditoria.ts`, `paginas/cumplimiento/busqueda.ts` y `traza-orden.ts`, i18n `es/en`): el aviso explica que solo se muestra la cédula y se muestra para todos los roles; tipos con `datoPersonalVisible`.
     - Pruebas: unitarias de `sanitizar`/`es_cedula`/`es_secreto`, de las vistas (oficial y admin reciben solo la cédula) y de la traza; colección Postman y sembrador actualizados; `make calidad` verde (Ruff + Pylint 10/10, 127 pruebas). Pruebas de lectura ejecutadas contra el servidor `ubuntu@172.195.105.49` por SSH **sin modificar nada en el servidor**.
+- [x] 26-nov · **Mostrar la cédula en la auditoría resolviéndola contra ms01 (S7-06, opción B).** El evento `UsuarioRegistrado` no trae el documento (ms01 lo guarda cifrado y no lo publica, por minimización de datos). ms09 lo pide bajo demanda a `GET http://ms01:8080/interno/usuarios/{id}/datos-broker` (red backend, sin JWT) y añade la cédula en el campo `cedula` de cada evento y en `orden.cedula` de la traza.
+  - `auditoria/identidad_ms01.py` (nuevo): `obtener_cedula` + `ResolutorCedulas` (caché por `usuarioId` durante la petición, una sola conexión httpx). Tolerante a fallos: si ms01 no responde/da 404/timeout, devuelve `None` y la auditoría se muestra sin la cédula (nunca 5xx).
+  - `auditoria/views.py`: enriquece `/auditoria/eventos` y `/auditoria/ordenes/{id}/traza` con la cédula tras sanitizar.
+  - `config/settings.py`: `MS01_URL` (`http://ms01:8080`) y `MS01_TIMEOUT_SEGUNDOS` (`3`). Dependencias: `httpx` (prod), `respx` (dev).
+  - **No se modificó ms01** ni el contrato de sus eventos: la cédula no viaja por el bus (minimización intacta); solo ms09, con el rol legal, la consulta.
+  - Pruebas: `test_identidad_ms01.py` (respx: 200/404/5xx/timeout/sin documento/caché) y `test_cedula_vistas.py` (la cédula aparece en eventos y traza; ms01 caído no rompe la auditoría). `make calidad` verde (Ruff + Pylint 10/10, 143 pruebas, cobertura 99 %).
 
 ## Pendiente
 

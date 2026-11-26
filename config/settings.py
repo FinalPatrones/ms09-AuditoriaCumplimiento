@@ -147,6 +147,15 @@ ELASTICSEARCH_TIMEOUT_SEGUNDOS = float(os.environ.get('ELASTICSEARCH_TIMEOUT_SEG
 AUDITORIA_PREFIJO_INDICE = os.environ.get('AUDITORIA_PREFIJO_INDICE', 'auditoria')
 
 
+# ms01 (identidad) — solo para resolver la cédula del usuario en la auditoría (S7-06).
+# La cédula no viaja por los eventos (minimización de datos): ms09 la pide bajo demanda,
+# por la red backend, a GET /interno/usuarios/{id}/datos-broker (sin JWT; inf01 no publica
+# /interno/). Es un enriquecimiento OPCIONAL: si ms01 no responde, la auditoría igual se
+# muestra, solo que sin la cédula. En la VPS MS01_URL llega en ms09.datos.env.
+MS01_URL = os.environ.get('MS01_URL', 'http://ms01:8080')
+MS01_TIMEOUT_SEGUNDOS = float(os.environ.get('MS01_TIMEOUT_SEGUNDOS', '3'))
+
+
 # inf02 RabbitMQ — vhost /soporte, cola ms09.eventos con binding "#" (todos los eventos).
 # RABBITMQ_URL_SOPORTE llega en ms09.datos.env (rol bases_datos de inf05), ya formada.
 # En local, sin esa variable, se arma desde sus partes.

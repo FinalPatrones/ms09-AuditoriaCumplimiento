@@ -7,3 +7,5 @@ psycopg[binary]>=3.2
 dj-database-url>=2.3
 # inf02 RabbitMQ (consumidor de /soporte y publicador del outbox en /critico).
 pika>=1.3
+# Cliente HTTP para resolver la cédula del usuario contra ms01 (/interno, red backend, S7-06).
+httpx>=0.27
