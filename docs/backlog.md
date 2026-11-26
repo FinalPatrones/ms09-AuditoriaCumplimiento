@@ -18,6 +18,10 @@
   - `config/settings.py`: `MS01_URL` (`http://ms01:8080`) y `MS01_TIMEOUT_SEGUNDOS` (`3`). Dependencias: `httpx` (prod), `respx` (dev).
   - **No se modificó ms01** ni el contrato de sus eventos: la cédula no viaja por el bus (minimización intacta); solo ms09, con el rol legal, la consulta.
   - Pruebas: `test_identidad_ms01.py` (respx: 200/404/5xx/timeout/sin documento/caché) y `test_cedula_vistas.py` (la cédula aparece en eventos y traza; ms01 caído no rompe la auditoría). `make calidad` verde (Ruff + Pylint 10/10, 143 pruebas, cobertura 99 %).
+- [x] 26-nov · **Cédula en alertas y casos de fraude, y filtro por cédula (S7-06).** `/cumplimiento/alertas` devuelve la cédula de cada anomalía y acepta `?cedula`; `/cumplimiento/casos-fraude` acepta `?cedula` (la cédula ya se mostraba en lista y detalle).
+  - **Una sola fuente de la cédula (unificada con el registro de auditoría):** `cumplimiento/casos.cedula_de()` resuelve contra **ms01** (`auditoria.identidad_ms01.obtener_cedula`, `GET /interno/usuarios/{id}/datos-broker`), no desde db06. Antes usaba la cadena de auditoría, pero los eventos reales no traen `numeroDocumento` (ms01 no lo publica), así que casi nunca aparecía; con ms01 la cédula sale igual en búsqueda, alertas y casos.
+  - `ResolutorCedulas` cachea por `usuarioId` en la petición (delega en `cedula_de`). `usuarios_con_cedula(cedula)` filtra alertas: ms01 no tiene búsqueda inversa, así que lista los usuarios recientes de db06 y resuelve su cédula en ms01 (tope `MS09_CEDULA_BUSQUEDA_MAXIMA`). Casos filtra por la columna `numero_documento` (SQL directo).
+  - Tolerante a fallos: si ms01/db06 no responden, la cédula no aparece y las vistas no fallan. `make calidad` verde (Ruff + Pylint 10/10, 203 pruebas).
 
 - [x] 14-nov · Reglas de anomalía como plugins (`RAFAGA_ORDENES`, `VOLUMEN_ATIPICO`), detector en el consumidor, restricción automática, `AnomaliaDetectada`, `/cumplimiento/alertas` con investigación y `/admin/reglas-anomalia` (S6-07, AUD-173).
 
