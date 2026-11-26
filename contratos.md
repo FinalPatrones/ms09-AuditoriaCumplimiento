@@ -16,18 +16,24 @@
 | GET | `/auditoria/usuarios/{id}/actividad?dias=30` | JWT · legal/cumplimiento | Actividad del usuario y métricas frente al promedio. |
 | POST | `/auditoria/reportes` | JWT · legal/cumplimiento | Genera un reporte de auditoría. |
 | GET | `/auditoria/reportes/{id}` | JWT · legal/cumplimiento | Descarga el reporte. |
-| GET | `/cumplimiento/alertas` | JWT · legal/cumplimiento | Anomalías detectadas. |
-| POST, PATCH | `/cumplimiento/investigaciones` | JWT · legal/cumplimiento | Abre o actualiza una investigación. |
+| GET | `/cumplimiento/alertas?estado&usuario&regla&limite&pagina` | JWT · `OFICIAL_CUMPLIMIENTO` o `ADMINISTRADOR` | **Implementado (S6-07):** anomalías detectadas, la más reciente primero. |
+| GET, PATCH | `/cumplimiento/alertas/{id}` | JWT · consulta: oficial o administrador · `PATCH`: solo `OFICIAL_CUMPLIMIENTO` | **Implementado (S6-07):** detalle y su investigación (`estado`, `notas`). Reemplaza a `/cumplimiento/investigaciones`. |
 | GET | `/cumplimiento/usuarios/{id}/restriccion` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** restricción vigente; 404 `SIN_RESTRICCION`. |
 | POST | `/cumplimiento/usuarios/{id}/restringir` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** restricción manual de 2 a 24 h; publica `UsuarioRestringido`. |
 | POST | `/cumplimiento/usuarios/{id}/levantar-restriccion` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S5-16):** levanta la restricción; publica `RestriccionLevantada`. |
-| GET, PUT | `/admin/reglas-anomalia` | JWT · administrador | Activa y parametriza las reglas. |
+| GET | `/admin/reglas-anomalia` | JWT · `ADMINISTRADOR` u `OFICIAL_CUMPLIMIENTO` | **Implementado (S6-07):** reglas con su configuración, parámetros y límites. |
+| GET, PUT | `/admin/reglas-anomalia/{codigo}` | JWT · `PUT`: solo `ADMINISTRADOR` | **Implementado (S6-07):** activa, desactiva y parametriza una regla. |
+| GET, POST | `/cumplimiento/casos-fraude?estado&usuario&fraudulentos&limite&pagina` | JWT · consulta: oficial, administrador o `JUNTA_DIRECTIVA` · `POST`: oficial o administrador | **Implementado (S7-08, AUD-312):** casos de fraude con el resumen por estado; `POST` abre uno (201, 409 `CASO_ACTIVO_EXISTE`). |
+| GET | `/cumplimiento/casos-fraude/{id}` | JWT · oficial, administrador o junta | **Implementado (S7-08):** el caso con sus anomalías y su historial. |
+| POST | `/cumplimiento/casos-fraude/{id}/acciones` | JWT · oficial o administrador (la junta: 403) | **Implementado (S7-08):** `NOTA`, `CAMBIO_ESTADO` o `VINCULAR_ANOMALIA`. |
+| GET | `/cumplimiento/usuarios/{id}/fraude` | JWT · oficial, administrador o junta | **Implementado (S7-08):** si el usuario está marcado como fraudulento y su caso activo. |
 
 ## Eventos publicados (RabbitMQ, con outbox)
 
 | Evento | Canal | Consumidores |
 |---|---|---|
-| `AnomaliaDetectada` | `/soporte` | ms08 |
+| `AnomaliaDetectada` | `/critico` → `/soporte` | ms08 (al usuario, al oficial y al administrador, S7-08), registro de auditoría de ms09 |
+| `CasoFraudeActualizado` | `/critico` → `/soporte` | ms08 (al personal interno, S7-08), registro de auditoría de ms09 |
 | `UsuarioRestringido` | `/critico` → `/soporte` | ms01, ms04, ms08 |
 | `RestriccionLevantada` | `/critico` → `/soporte` | ms01, ms04, ms08 |
 
@@ -76,6 +82,84 @@
 - `etapa`: `CREACION`, `VALIDACION` (confirmación y reserva: `PENDIENTE`, firma del comisionista), `ENVIO`, `EJECUCION` (parcial o total), `REVISION`, `RECHAZO`, `CANCELACION` (incluye vencida) u `OTRO`. Se ordenan por `ocurridoEn` y, a igual fecha, por etapa (la confirmación y la creación salen de la misma transacción de ms04 y pueden encadenarse al revés).
 - `mercado` de cada etapa: lo que trae el evento (encolada con el mercado cerrado, precios límite y stop, monto estimado, precio y cantidades de ejecución).
 - `condicionesMercado`: aperturas, cierres y cambios de horario del mercado de la orden entre su primer y su último evento.
+
+### Anomalías (S6-07, AUD-173)
+
+El consumidor de `/soporte` (`consumir_eventos`) pasa cada evento por el detector (`cumplimiento/deteccion.py`) después de registrarlo en la cadena. Solo miran las reglas los eventos de operación (`OrdenCreada`, `OrdenEjecutada`, `OrdenEjecucionParcial`); cada uno se guarda en `actividad_operacion`, que es también el inbox por `eventId`. Las ventanas se miden contra el `ocurridoEn` del evento.
+
+| Regla | Dispara con | Parámetros (defecto) | Restringe por defecto |
+|---|---|---|---|
+| `RAFAGA_ORDENES` · Ráfaga de órdenes | `OrdenCreada` | `ventana_minutos` (10), `max_ordenes` (10) | sí |
+| `VOLUMEN_ATIPICO` · Volumen atípico | `OrdenEjecutada`, `OrdenEjecucionParcial` | `ventana_minutos` (60), `factor` (5), `dias_historia` (30), `monto_minimo` USD (10 000) | no |
+| `ORDEN_MONTO_ELEVADO` · Orden de monto elevado (S7-08) | `OrdenCreada` | `monto_maximo` USD (25 000) sobre `montoEstimado` | no |
+| `CANCELACIONES_MASIVAS` · Cancelaciones masivas (S7-08) | `OrdenCancelada` con `motivo: USUARIO` | `ventana_minutos` (30), `max_cancelaciones` (5) | no |
+| `RETIRO_TRAS_DEPOSITO` · Retiro tras depósito sin operar (S7-08) | `SaldoActualizado` con `tipoMovimiento: RETIRO` | `ventana_minutos` (1440), `porcentaje_retirado` (80), `porcentaje_operado` (20), `monto_minimo` USD (1 000) | no |
+
+Desde S7-08 `actividad_operacion` también guarda `OrdenCancelada` (solo las del usuario: las vencidas o del bróker no cuentan) y `SaldoActualizado` (solo `DEPOSITO` y `RETIRO`, con el monto en valor absoluto, como tipos `DEPOSITO`/`RETIRO`).
+
+Comunes: `restringir` y `horas_restriccion` (2 a 24, defecto 4). Una regla no se vuelve a disparar para el mismo usuario mientras la anomalía anterior esté dentro de la ventana. Si restringe, llama a la misma `restringir` de S5-16 con `origen: AUTOMATICA` y sin actor: publica `UsuarioRestringido` y ms01 pasa al usuario a Operaciones Restringidas. Si el usuario ya estaba restringido, la anomalía se enlaza a la restricción vigente.
+
+**`GET /cumplimiento/alertas`** → `{ alertas: [anomalía], total, pagina, paginas, nuevas }`
+
+```json
+{ "id": "uuid", "usuarioId": "uuid", "regla": "RAFAGA_ORDENES", "nombreRegla": "Ráfaga de órdenes",
+  "detectadaEn": "…", "ventanaDesde": "…", "ventanaHasta": "…",
+  "explicacion": "Creó 12 órdenes en 10 minutos; el umbral es 10.",
+  "metricas": { "ordenes": 12, "umbral": 10 }, "parametros": { "ventana_minutos": 10, "max_ordenes": 10,
+  "restringir": true, "horas_restriccion": 4 }, "eventoOrigen": "uuid", "eventoAnomalia": "uuid",
+  "estado": "NUEVA", "notas": null, "revisadaPor": null, "revisadaEn": null,
+  "restriccion": { "…": "como en /cumplimiento/usuarios/{id}/restriccion, con origen AUTOMATICA" } }
+```
+
+**`PATCH /cumplimiento/alertas/{id}`** `{ "estado": "EN_INVESTIGACION" | "DESCARTADA" | "CONFIRMADA", "notas": "hasta 2000" }` (uno o ambos). 400 `DATOS_INVALIDOS` con `campos` · 403 si no es el oficial · 404 `ANOMALIA_NO_EXISTE`.
+
+**`PUT /admin/reglas-anomalia/{codigo}`** `{ "activa": bool, "parametros": { … } }` (parcial: lo que no viene se conserva). 400 `DATOS_INVALIDOS` con `campos` (parámetro desconocido, fuera de límites o de otro tipo) · 404 `REGLA_NO_EXISTE`.
+
+**`AnomaliaDetectada`** (sobre plano, `eventId` = `eventoAnomalia`):
+
+```json
+{ "eventId": "uuid", "tipo": "AnomaliaDetectada", "version": 1, "productor": "ms09", "ocurridoEn": "…",
+  "usuarioId": "uuid", "anomaliaId": "uuid", "regla": "RAFAGA_ORDENES", "nombreRegla": "Ráfaga de órdenes",
+  "explicacion": "…", "metricas": { }, "ventanaDesde": "…", "ventanaHasta": "…",
+  "restringido": true, "restriccionId": "uuid" }
+```
+
+Se publica en `/critico`, como los demás eventos de ms09. Allí la cola `shovel.soporte` escucha `#`, así que se puede enrutar aunque nadie la consuma en `/critico` (el publicador usa `mandatory`).
+
+### Casos de fraude (S7-08, AUD-312)
+
+Un caso agrupa las anomalías de un usuario y lleva su investigación. Tablas `caso_fraude` (un caso activo por usuario), `caso_fraude_anomalia` y `accion_caso` (historial append-only, una fila por paso con actor, roles, estados y nota).
+
+- **Apertura automática:** cada anomalía nueva se vincula al caso activo del usuario; si no hay, se abre uno cuando la anomalía restringió al usuario o cuando es su segunda anomalía en `FRAUDE_DIAS_REINCIDENCIA` días (7). También lo abren a mano el oficial o el administrador.
+- **Estados:** `ABIERTO` → `EN_INVESTIGACION` | `CONFIRMADO` | `DESCARTADO`; `EN_INVESTIGACION` → `CONFIRMADO` | `DESCARTADO`; `CONFIRMADO` → `DESCARTADO` (error); `DESCARTADO` → `EN_INVESTIGACION` (reabrir, si no hay otro activo). Confirmar o descartar pide `nota` (5–2000).
+- **Confirmar = usuario fraudulento:** restricción `origen: FRAUDE` **sin vencimiento** (`horas` y `venceEn` en `null`; si ya tenía una vigente se convierte) y `UsuarioRestringido` sin `venceEn` con `origen: FRAUDE`. Las anomalías del caso pasan a `CONFIRMADA`. Descartar un caso confirmado levanta esa restricción (`RestriccionLevantada`); las anomalías sin revisar pasan a `DESCARTADA`.
+- **Datos personales:** solo la cédula (`numeroDocumento`), tomada de `UsuarioRegistrado`/`DatosIdentificacionActualizados` en db06 (S7-06).
+
+**`GET /cumplimiento/casos-fraude`** → `{ casos: [caso], total, pagina, paginas, porEstado: { ABIERTO: n, … }, puedeGestionar }`
+
+```json
+{ "id": "uuid", "numero": 7, "usuarioId": "uuid", "numeroDocumento": "1012345678", "origen": "AUTOMATICO",
+  "resumen": "Apertura automática (la regla restringió al usuario). Última: Creó 10 órdenes en 10 minutos…",
+  "estado": "CONFIRMADO", "fraudulento": true, "abiertoPor": null, "abiertoEn": "…", "actualizadoEn": "…",
+  "cerradoEn": "…", "totalAnomalias": 2, "transiciones": ["DESCARTADO"],
+  "restriccion": { "origen": "FRAUDE", "horas": null, "venceEn": null, "vigente": true, "…": "…" } }
+```
+
+El detalle agrega `anomalias` (como en `/cumplimiento/alertas`), `historial` (`{ id, tipo, actorId, actorRoles, sistema, estadoAnterior, estadoNuevo, detalle, anomaliaId, eventoId, creadaEn }`) y `puedeGestionar`.
+
+**`POST /cumplimiento/casos-fraude`** `{ "usuarioId": "uuid", "resumen": "5–500", "anomalias": ["uuid"]? }` → 201 con el detalle · 400 `DATOS_INVALIDOS` · 409 `CASO_ACTIVO_EXISTE` con `casoId`.
+
+**`POST /cumplimiento/casos-fraude/{id}/acciones`** `{ "tipo": "NOTA", "nota" }` · `{ "tipo": "CAMBIO_ESTADO", "estado", "nota"? }` · `{ "tipo": "VINCULAR_ANOMALIA", "anomaliaId" }` → 201 con el detalle · 400 · 403 (junta) · 404 `CASO_NO_EXISTE` · 409 `TRANSICION_INVALIDA`, `CASO_ACTIVO_EXISTE` o `YA_VINCULADA`.
+
+**`CasoFraudeActualizado`** (sobre plano, `eventId` = `accion_caso.evento`): uno por acción.
+
+```json
+{ "eventId": "uuid", "tipo": "CasoFraudeActualizado", "version": 1, "productor": "ms09", "ocurridoEn": "…",
+  "casoId": "uuid", "numero": 7, "usuarioId": "uuid", "numeroDocumento": "1012345678", "origen": "AUTOMATICO",
+  "resumen": "…", "accion": "APERTURA | NOTA | CAMBIO_ESTADO | ANOMALIA_VINCULADA", "estado": "ABIERTO",
+  "estadoAnterior": null, "fraudulento": false, "anomalias": 2, "anomaliaId": null, "actorId": null,
+  "restringido": true }
+```
 
 ### Restricción (S5-16)
 

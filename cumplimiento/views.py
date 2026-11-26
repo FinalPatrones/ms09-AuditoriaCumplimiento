@@ -74,9 +74,10 @@ def a_json(r: Restriccion) -> dict:
         'horas': r.horas,
         'restringidaPor': str(r.restringida_por) if r.restringida_por else None,
         'restringidaEn': iso(r.restringida_en),
-        'venceEn': iso(r.vence_en),
-        # Vencida no es levantada: espera a que el administrador la levante.
-        'vencida': r.vigente and timezone.now() >= r.vence_en,
+        'venceEn': iso(r.vence_en) if r.vence_en else None,
+        # Vencida no es levantada: espera a que el administrador la levante. La de fraude
+        # (S7-08) no vence: dura hasta que se descarte el caso.
+        'vencida': r.vigente and r.vence_en is not None and timezone.now() >= r.vence_en,
         'vigente': r.vigente,
         'eventoRestriccion': str(r.evento_restriccion),
         'levantadaEn': iso(r.levantada_en) if r.levantada_en else None,
