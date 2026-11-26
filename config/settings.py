@@ -191,6 +191,11 @@ OUTBOX_INTERVALO_SEGUNDOS = float(os.environ.get('MS09_OUTBOX_INTERVALO', '1'))
 # se levanta sola: queda "vencida" hasta que el administrador la levanta.
 RESTRICCION_HORAS_MINIMAS = 2
 RESTRICCION_HORAS_MAXIMAS = 24
+
+# Cuántos eventos de identidad se recorren en db06 al traducir una cédula a usuarios para
+# filtrar alertas por cédula (S7-06). La cédula no está indexada (el evento va sin indexar),
+# así que se escanean los más recientes; suficiente para la plataforma y acotado.
+CEDULA_BUSQUEDA_MAXIMA = int(os.environ.get('MS09_CEDULA_BUSQUEDA_MAXIMA', '500'))
 # Casos de fraude (S7-08, AUD-312): la segunda anomalía de un usuario en estos días abre un caso.
 FRAUDE_DIAS_REINCIDENCIA = int(os.environ.get('FRAUDE_DIAS_REINCIDENCIA', '7'))
 

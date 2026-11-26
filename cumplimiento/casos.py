@@ -95,6 +95,68 @@ def _buscar_cedula(valor) -> str:
     return ''
 
 
+class ResolutorCedulas:
+    """Resuelve cédulas por ``usuario_id`` sin repetir lecturas a db06 en una misma petición.
+
+    La cédula es el único dato personal que ms09 muestra (S7-06) y sale de la cadena de
+    auditoría (``cedula_de``). Cachea también el ``''`` de los que no la tienen."""
+
+    def __init__(self):
+        self._cache: dict[uuid.UUID, str] = {}
+
+    def cedula(self, usuario_id: uuid.UUID) -> str:
+        if usuario_id not in self._cache:
+            self._cache[usuario_id] = cedula_de(usuario_id)
+        return self._cache[usuario_id]
+
+
+def usuarios_con_cedula(cedula: str) -> list[uuid.UUID]:
+    """``usuario_id`` cuya cédula es ``cedula``, según la cadena de auditoría (db06).
+
+    Para filtrar anomalías por cédula: ``Anomalia`` no guarda el documento (solo
+    ``usuario_id``), así que se traduce la cédula a los usuarios que la tienen en sus
+    eventos ``UsuarioRegistrado`` / ``DatosIdentificacionActualizados``. Tolerante a fallos:
+    si db06 no responde devuelve ``[]`` (el filtro no encuentra a nadie, sin romper la vista).
+    """
+    cedula = (cedula or '').strip()
+    if not cedula:
+        return []
+    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria.views
+    from auditoria.almacen import AlmacenAuditoria, FiltroAuditoria
+    try:
+        registros = AlmacenAuditoria.desde_settings().buscar(FiltroAuditoria(
+            tipos=('DatosIdentificacionActualizados', 'UsuarioRegistrado')), settings.CEDULA_BUSQUEDA_MAXIMA)
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # la cédula es opcional
+        log.warning('No se pudo buscar la cédula %s en db06: %s', cedula[:4], type(exc).__name__)
+        return []
+    encontrados: list[uuid.UUID] = []
+    vistos: set[uuid.UUID] = set()
+    for registro in registros:
+        if _buscar_cedula(registro.get('evento')) != cedula:
+            continue
+        crudo = registro.get('usuarioId') or _usuario_de(registro.get('evento'))
+        ident = _uuid(crudo)
+        if ident is not None and ident not in vistos:
+            vistos.add(ident)
+            encontrados.append(ident)
+    return encontrados
+
+
+def _usuario_de(valor) -> str | None:
+    if isinstance(valor, dict):
+        if isinstance(valor.get('usuarioId'), str):
+            return valor['usuarioId']
+        return next((u for u in map(_usuario_de, valor.values()) if u), None)
+    return None
+
+
+def _uuid(valor) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(valor)) if valor else None
+    except (ValueError, TypeError):
+        return None
+
+
 def activo(usuario_id: uuid.UUID) -> CasoFraude | None:
     return CasoFraude.objects.filter(
         usuario_id=usuario_id, estado__in=(Estado.ABIERTO, Estado.EN_INVESTIGACION)).first()

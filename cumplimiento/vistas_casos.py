@@ -86,7 +86,8 @@ def caso_json(c: CasoFraude, detalle: bool = False) -> dict:
     }
     if detalle:
         anomalias = c.anomalias.select_related('restriccion').order_by('-detectada_en')
-        datos['anomalias'] = [anomalia_json(a) for a in anomalias]
+        cedulas = casos.ResolutorCedulas()
+        datos['anomalias'] = [anomalia_json(a, cedulas) for a in anomalias]
         datos['totalAnomalias'] = len(datos['anomalias'])
         datos['historial'] = [accion_json(a) for a in c.acciones.all()]
     return datos
@@ -127,6 +128,11 @@ def _listar(request):
         if usuario_id is None:
             errores['usuario'] = 'UUID del usuario'
         consulta = consulta.filter(usuario_id=usuario_id)
+    # Filtro por cédula (S7-06): la cédula se guardó en el caso al abrirlo (columna
+    # numero_documento), así que se filtra directo en SQL sin tocar db06 ni ms01.
+    cedula = request.GET.get('cedula', '').strip()
+    if cedula:
+        consulta = consulta.filter(numero_documento=cedula)
     if request.GET.get('fraudulentos', '').lower() == 'true':
         consulta = consulta.filter(estado=CasoFraude.Estado.CONFIRMADO)
     try:

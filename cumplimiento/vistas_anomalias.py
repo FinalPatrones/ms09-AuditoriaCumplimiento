@@ -23,6 +23,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
+from . import casos
 from .deteccion import configuracion
 from .models import Anomalia, ReglaAnomalia
 from .reglas import REGLAS, ParametrosInvalidos
@@ -65,11 +66,15 @@ def _cuerpo(request) -> dict | None:
     return datos if isinstance(datos, dict) else None
 
 
-def anomalia_json(a: Anomalia) -> dict:
+def anomalia_json(a: Anomalia, cedulas: 'casos.ResolutorCedulas | None' = None) -> dict:
     regla = REGLAS.get(a.regla)
+    # Único dato personal del usuario que se expone (S7-06); se resuelve de la cadena de
+    # auditoría igual que en los casos de fraude. Opcional: si no hay o db06 no responde, None.
+    numero_documento = cedulas.cedula(a.usuario_id) if cedulas is not None else ''
     return {
         'id': str(a.id),
         'usuarioId': str(a.usuario_id),
+        'numeroDocumento': numero_documento or None,
         'regla': a.regla,
         'nombreRegla': regla.nombre if regla else a.regla,
         'detectadaEn': iso(a.detectada_en),
@@ -113,6 +118,11 @@ def alertas(request):
             consulta = consulta.filter(usuario_id=uuid.UUID(usuario))
         except ValueError:
             errores['usuario'] = 'UUID del usuario'
+    # Filtro por cédula (S7-06): Anomalia solo guarda usuario_id, así que se traduce la
+    # cédula a los usuarios que la tienen en la cadena de auditoría y se filtra por ellos.
+    cedula = request.GET.get('cedula', '').strip()
+    if cedula:
+        consulta = consulta.filter(usuario_id__in=casos.usuarios_con_cedula(cedula))
     regla = request.GET.get('regla', '').strip().upper()
     if regla:
         if regla not in REGLAS:
@@ -130,8 +140,9 @@ def alertas(request):
         pagina = paginador.page(numero)
     except EmptyPage:
         pagina = None
+    cedulas = casos.ResolutorCedulas()
     return JsonResponse({
-        'alertas': [anomalia_json(a) for a in pagina] if pagina else [],
+        'alertas': [anomalia_json(a, cedulas) for a in pagina] if pagina else [],
         'total': paginador.count,
         'pagina': numero,
         'paginas': paginador.num_pages if paginador.count else 0,
@@ -147,7 +158,7 @@ def alerta(request, anomalia_id):
     if anomalia is None:
         return _error(404, 'ANOMALIA_NO_EXISTE', 'No existe esa anomalía.')
     if request.method == 'GET':
-        return JsonResponse(anomalia_json(anomalia))
+        return JsonResponse(anomalia_json(anomalia, casos.ResolutorCedulas()))
     if OFICIAL not in request.roles:
         return _error(403, 'SIN_PERMISO', 'Solo el oficial de cumplimiento investiga las anomalías.')
     datos = _cuerpo(request)
@@ -170,7 +181,7 @@ def alerta(request, anomalia_id):
         anomalia.notas = notas.strip()
     anomalia.revisada_por, anomalia.revisada_en = request.actor_id, timezone.now()
     anomalia.save(update_fields=['estado', 'notas', 'revisada_por', 'revisada_en'])
-    return JsonResponse(anomalia_json(anomalia))
+    return JsonResponse(anomalia_json(anomalia, casos.ResolutorCedulas()))
 
 
 def regla_json(codigo: str) -> dict:
