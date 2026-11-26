@@ -66,12 +66,19 @@ def accion_json(a: AccionCaso) -> dict:
     }
 
 
-def caso_json(c: CasoFraude, detalle: bool = False) -> dict:
+def caso_json(c: CasoFraude, detalle: bool = False,
+              cedulas: 'casos.ResolutorCedulas | None' = None) -> dict:
+    # La cédula se tomó de la columna congelada al abrir el caso, pero los casos abiertos
+    # antes de resolver contra ms01 la tienen vacía. Si falta, se resuelve al momento (ms01),
+    # así los casos viejos también la muestran (S7-06).
+    if cedulas is None:
+        cedulas = casos.ResolutorCedulas()
+    numero_documento = c.numero_documento or cedulas.cedula(c.usuario_id)
     datos = {
         'id': str(c.id),
         'numero': c.numero,
         'usuarioId': str(c.usuario_id),
-        'numeroDocumento': c.numero_documento or None,
+        'numeroDocumento': numero_documento or None,
         'origen': c.origen,
         'resumen': c.resumen,
         'estado': c.estado,
@@ -86,7 +93,6 @@ def caso_json(c: CasoFraude, detalle: bool = False) -> dict:
     }
     if detalle:
         anomalias = c.anomalias.select_related('restriccion').order_by('-detectada_en')
-        cedulas = casos.ResolutorCedulas()
         datos['anomalias'] = [anomalia_json(a, cedulas) for a in anomalias]
         datos['totalAnomalias'] = len(datos['anomalias'])
         datos['historial'] = [accion_json(a) for a in c.acciones.all()]
@@ -128,11 +134,15 @@ def _listar(request):
         if usuario_id is None:
             errores['usuario'] = 'UUID del usuario'
         consulta = consulta.filter(usuario_id=usuario_id)
-    # Filtro por cédula (S7-06): la cédula se guardó en el caso al abrirlo (columna
-    # numero_documento), así que se filtra directo en SQL sin tocar db06 ni ms01.
+    # Filtro por cédula (S7-06): coincide por el usuario, no por la columna congelada
+    # numero_documento (que está vacía en los casos abiertos antes de resolver contra ms01).
+    # Se resuelve la cédula a usuarios (ms01) y se incluye también el usuario del propio caso
+    # cuya columna ya coincide, por si algún usuario ya no está en la cadena de auditoría.
     cedula = request.GET.get('cedula', '').strip()
     if cedula:
-        consulta = consulta.filter(numero_documento=cedula)
+        ids = set(casos.usuarios_con_cedula(cedula))
+        ids.update(CasoFraude.objects.filter(numero_documento=cedula).values_list('usuario_id', flat=True))
+        consulta = consulta.filter(usuario_id__in=ids)
     if request.GET.get('fraudulentos', '').lower() == 'true':
         consulta = consulta.filter(estado=CasoFraude.Estado.CONFIRMADO)
     try:
@@ -147,8 +157,9 @@ def _listar(request):
         pagina = paginador.page(numero)
     except EmptyPage:
         pagina = None
+    cedulas = casos.ResolutorCedulas()
     return JsonResponse({
-        'casos': [caso_json(c) for c in pagina] if pagina else [],
+        'casos': [caso_json(c, cedulas=cedulas) for c in pagina] if pagina else [],
         'total': paginador.count,
         'pagina': numero,
         'paginas': paginador.num_pages if paginador.count else 0,

@@ -6,8 +6,10 @@ import uuid
 from unittest import mock
 
 from django.test import TestCase
+from django.utils import timezone
 
 from cumplimiento import casos
+from cumplimiento.models import CasoFraude
 
 from .test_casos import OFICIAL, anomalia
 from .test_deteccion import OTRO, USUARIO
@@ -51,6 +53,15 @@ class CasosApiTests(TestCase):
         # Abrir otro para el mismo usuario: 409.
         r = self.post('/cumplimiento/casos-fraude', {'usuarioId': USUARIO, 'resumen': 'Otra vez'})
         self.assertEqual((r.status_code, r.json()['casoId']), (409, caso['id']))
+
+    def test_caso_viejo_sin_cedula_la_resuelve_al_consultar(self, _cedula):
+        # Caso abierto antes de resolver contra ms01: columna numero_documento vacía.
+        viejo = CasoFraude.objects.create(
+            numero=99, usuario_id=uuid.UUID(OTRO), numero_documento='', origen=CasoFraude.Origen.MANUAL,
+            resumen='Caso viejo sin cédula', abierto_en=timezone.now(), actualizado_en=timezone.now())
+        detalle = self.client.get(f'/cumplimiento/casos-fraude/{viejo.id}', **h('OFICIAL_CUMPLIMIENTO')).json()
+        # Se resuelve al momento (cedula_de mockeado): ya no sale "No registrada".
+        self.assertEqual(detalle['numeroDocumento'], '1012345678')
 
     def test_acciones(self, _cedula):
         caso = self.abrir()
@@ -116,9 +127,12 @@ class CasosApiTests(TestCase):
         self.assertEqual(numeros(f'usuario={OTRO}'), [2])
         self.assertEqual(numeros('fraudulentos=true'), [])
         self.assertEqual(numeros('limite=1&pagina=5'), [])
-        # Filtro por cédula (S7-06): la columna numero_documento guarda la cédula del caso.
-        self.assertEqual(sorted(numeros('cedula=1012345678')), [1, 2])
-        self.assertEqual(numeros('cedula=0000000000'), [])
+        # Filtro por cédula (S7-06): coincide por el usuario. Aquí los dos casos tienen la
+        # columna numero_documento='1012345678' (cedula_de mockeado), así que el filtro los
+        # encuentra aunque usuarios_con_cedula (ms01) no aporte nada en la prueba.
+        with mock.patch('cumplimiento.casos.usuarios_con_cedula', return_value=[]):
+            self.assertEqual(sorted(numeros('cedula=1012345678')), [1, 2])
+            self.assertEqual(numeros('cedula=0000000000'), [])
         for consulta in ('estado=X', 'usuario=1', 'limite=0'):
             with self.subTest(consulta):
                 self.assertEqual(self.client.get(f'/cumplimiento/casos-fraude?{consulta}',
