@@ -20,6 +20,18 @@ USUARIO = '11111111-1111-4111-8111-111111111111'
 OTRO = '22222222-2222-4222-8222-222222222222'
 T0 = datetime(2026, 11, 13, 15, 0, tzinfo=UTC)
 
+# Abrir un caso resuelve la cédula contra ms01 (cedula_de). En estas pruebas no hay red,
+# así que se simula para todo el módulo (devuelve '' = sin cédula, que no afecta la detección).
+_parche_cedula = mock.patch('cumplimiento.casos.cedula_de', return_value='')
+
+
+def setUpModule():
+    _parche_cedula.start()
+
+
+def tearDownModule():
+    _parche_cedula.stop()
+
 
 def evento(tipo, momento, usuario=USUARIO, **datos):
     return leer_evento(cuerpo({
