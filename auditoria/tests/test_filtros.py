@@ -48,6 +48,15 @@ class ConEventos(SimpleTestCase):
         parche = mock.patch('auditoria.views.almacen', return_value=self.almacen)
         parche.start()
         self.addCleanup(parche.stop)
+        # No llamar a ms01 por red en estos tests: un resolutor nulo (sin cédula) basta,
+        # ya que aquí se verifican filtros, permisos y enmascaramiento, no la cédula.
+        resolutor = mock.MagicMock()
+        resolutor.__enter__ = lambda s: s
+        resolutor.__exit__ = lambda *a: False
+        resolutor.cedula = lambda _id: None
+        parche_ms01 = mock.patch('auditoria.views.ResolutorCedulas', return_value=resolutor)
+        parche_ms01.start()
+        self.addCleanup(parche_ms01.stop)
 
     def secuencias(self, consulta, cabeceras=None):
         respuesta = self.client.get(f'/auditoria/eventos?{consulta}', **(cabeceras or OFICIAL))

@@ -33,6 +33,7 @@ from elasticsearch import ApiError, TransportError
 from . import traza
 from .almacen import AlmacenAuditoria, FiltroAuditoria
 from .cadena import verificar
+from .identidad_ms01 import ResolutorCedulas
 from .privacidad import sanitizar
 
 log = logging.getLogger(__name__)
@@ -149,12 +150,21 @@ def _filtro(parametros) -> tuple[FiltroAuditoria | None, dict[str, str]]:
     return FiltroAuditoria(tipos=tipos, **valores), {}
 
 
-def _publico(registro: dict) -> dict:
+def _publico(registro: dict, cedulas: ResolutorCedulas | None = None) -> dict:
     """Proyecta el registro a los campos públicos y lo sanitiza (S7-06): solo la cédula
     queda visible como dato personal; el resto de PII y los secretos salen como ``***``,
-    incluido el payload ``evento`` serializado, a cualquier profundidad."""
+    incluido el payload ``evento`` serializado, a cualquier profundidad.
+
+    Si se pasa ``cedulas``, se añade la cédula del usuario del registro (resuelta a ms01 por
+    su ``usuarioId``) en el campo ``cedula``. Se agrega DESPUÉS de sanitizar, en una clave
+    propia, para no depender de que el valor atraviese el sanitizador."""
     visible = {campo: registro[campo] for campo in CAMPOS_PUBLICOS if campo in registro}
-    return sanitizar(visible)
+    publico = sanitizar(visible)
+    if cedulas is not None and registro.get('usuarioId'):
+        cedula = cedulas.cedula(registro['usuarioId'])
+        if cedula:
+            publico['cedula'] = cedula
+    return publico
 
 
 @require_GET
@@ -171,8 +181,10 @@ def eventos(request):
                             status=400)
     registros = almacen().buscar(filtro, limite, antes)
     siguiente = registros[-1]['secuencia'] if len(registros) == limite and registros[-1]['secuencia'] > 1 else None
+    with ResolutorCedulas() as cedulas:
+        eventos_publicos = [_publico(r, cedulas) for r in registros]
     return JsonResponse({
-        'eventos': [_publico(r) for r in registros],
+        'eventos': eventos_publicos,
         'siguiente': siguiente,
         # Compatibilidad: el contrato sigue trayendo datosCompletos. Desde S7-06 los datos
         # personales se restringen para todos los roles (solo la cédula), así que es False.
@@ -192,10 +204,17 @@ def traza_orden(request, orden_id):
     codigo, limites = traza.mercado(registros), traza.ventana(registros)
     eventos_mercado = fuente.de_mercado(codigo, *limites) if codigo and limites else []
     resultado = traza.armar(orden, registros, eventos_mercado)
-    resultado['eventos'] = [_publico(r) for r in registros]
-    # Sanitiza toda la traza (orden, etapas, condiciones de mercado y eventos) para todos
-    # los roles: solo la cédula queda visible como dato personal (S7-06).
+    # Sanitiza toda la traza (orden, etapas, condiciones de mercado) para todos los roles:
+    # solo la cédula queda visible como dato personal (S7-06).
     resultado = sanitizar(resultado)
+    with ResolutorCedulas() as cedulas:
+        resultado['eventos'] = [_publico(r, cedulas) for r in registros]
+        # La cédula del usuario de la orden, para la ficha de la traza.
+        usuario_orden = (resultado.get('orden') or {}).get('usuarioId')
+        if usuario_orden:
+            cedula = cedulas.cedula(usuario_orden)
+            if cedula:
+                resultado['orden']['cedula'] = cedula
     resultado['datosCompletos'] = False
     resultado['datoPersonalVisible'] = DATO_PERSONAL_VISIBLE
     return JsonResponse(resultado)

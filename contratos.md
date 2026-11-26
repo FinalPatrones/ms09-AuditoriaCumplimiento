@@ -39,6 +39,8 @@
 
 **Datos personales (S7-06).** De los datos personales del usuario, la respuesta solo expone la **cédula** (`numeroDocumento`); el resto (nombres, correo, teléfono, tipo de documento, dirección, fecha de nacimiento, países, IP…) y cualquier secreto (contraseñas, tokens, claves) llegan como `"***"`, tanto en los campos estructurados como dentro de `evento`, a cualquier profundidad. Los identificadores internos (`usuarioId`, `ordenId`, `eventId`, `actorId`) se conservan para la trazabilidad. Esta restricción aplica **a todos los roles** (el oficial de cumplimiento también); el rol solo decide el acceso. Toda respuesta trae `datosCompletos` (siempre `false`) y `datoPersonalVisible: "cedula"`.
 
+La cédula no viaja por los eventos: ms09 la resuelve bajo demanda contra ms01 (`GET /interno/usuarios/{id}/datos-broker`, red backend) por el `usuarioId` del registro y la agrega en un campo propio `cedula` de cada evento (y en `orden.cedula` de la traza): `"cedula": { "numeroDocumento": "1012345678", "tipoDocumento": "CC" }`. Si ms01 no responde, el campo `cedula` se omite y la auditoría se entrega igual (nunca falla por esa dependencia). Es un enriquecimiento tolerante a fallos; no modifica el contrato de los eventos de ms01.
+
 **`GET /auditoria/eventos`**: filtros opcionales y combinables (AND):
 
 | Parámetro | Formato | Filtra por |
