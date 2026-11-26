@@ -191,6 +191,8 @@ OUTBOX_INTERVALO_SEGUNDOS = float(os.environ.get('MS09_OUTBOX_INTERVALO', '1'))
 # se levanta sola: queda "vencida" hasta que el administrador la levanta.
 RESTRICCION_HORAS_MINIMAS = 2
 RESTRICCION_HORAS_MAXIMAS = 24
+# Casos de fraude (S7-08, AUD-312): la segunda anomalía de un usuario en estos días abre un caso.
+FRAUDE_DIAS_REINCIDENCIA = int(os.environ.get('FRAUDE_DIAS_REINCIDENCIA', '7'))
 
 
 LOGGING = {

@@ -13,6 +13,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from elasticsearch import ApiError, TransportError
 
+from cumplimiento import deteccion
+
 from ...almacen import AlmacenAuditoria
 from ...consumidor import Consumidor, conectar
 from ...registro import Registrador
@@ -38,14 +40,15 @@ def preparar_almacen(almacen: AlmacenAuditoria) -> None:
 
 
 class Command(BaseCommand):
-    help = 'Consume ms09.eventos (/soporte) y registra cada evento en la cadena de auditoría (db06).'
+    help = ('Consume ms09.eventos (/soporte), registra cada evento en la cadena de auditoría (db06) '
+            'y evalúa las reglas de anomalía.')
 
     def handle(self, *args, **_opciones):
         signal.signal(signal.SIGTERM, _detener)
         try:
             almacen = AlmacenAuditoria.desde_settings()
             preparar_almacen(almacen)
-            consumidor = Consumidor(Registrador(almacen))
+            consumidor = Consumidor(Registrador(almacen), detectores=(deteccion.procesar,))
         except KeyboardInterrupt:
             return
         while True:

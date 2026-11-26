@@ -19,9 +19,16 @@
   - **No se modificó ms01** ni el contrato de sus eventos: la cédula no viaja por el bus (minimización intacta); solo ms09, con el rol legal, la consulta.
   - Pruebas: `test_identidad_ms01.py` (respx: 200/404/5xx/timeout/sin documento/caché) y `test_cedula_vistas.py` (la cédula aparece en eventos y traza; ms01 caído no rompe la auditoría). `make calidad` verde (Ruff + Pylint 10/10, 143 pruebas, cobertura 99 %).
 
+- [x] 14-nov · Reglas de anomalía como plugins (`RAFAGA_ORDENES`, `VOLUMEN_ATIPICO`), detector en el consumidor, restricción automática, `AnomaliaDetectada`, `/cumplimiento/alertas` con investigación y `/admin/reglas-anomalia` (S6-07, AUD-173).
+
+- [x] 25-nov · **Rescate de AUD-173.** El PR #5 (volumen anómalo) se fusionó en la rama de AUD-172 *después* de que esta llegara a `main`, así que nunca llegó a `main` ni a producción (la VPS solo tenía la migración 0001). Se trajo con `cherry-pick` a `feat/ms09/cumplimiento/fraude-y-alertas` y se reconcilió con S7-06.
+- [x] 25-nov · **Transacciones raras y usuarios fraudulentos (S7-08, AUD-312):** reglas `ORDEN_MONTO_ELEVADO`, `CANCELACIONES_MASIVAS` y `RETIRO_TRAS_DEPOSITO`; casos de fraude con apertura automática, historial append-only, `CasoFraudeActualizado`, confirmación = restricción `FRAUDE` sin vencimiento; API `/cumplimiento/casos-fraude` (la junta solo consulta). Migración 0003.
+
 ## Pendiente
 
-- [ ] Detección de volumen anómalo con reglas parametrizables y restricción automática (S6-07, AUD-173).
+- [ ] ms08: avisar a los oficiales de cumplimiento con `AnomaliaDetectada` (hoy solo la ven en la pantalla de alertas).
 - [ ] `GET /auditoria/usuarios/{id}/actividad` y reportes de auditoría (`/auditoria/reportes`).
 - [ ] Documentación OpenAPI generada desde el código en `/docs/` (regla §10): ms09 aún no la publica.
 - [ ] `estado` como campo indexado cuando empiece un índice mensual nuevo, si el volumen hace lentos los *runtime fields*.
+- [ ] Pantalla UI-OFC-03 (ficha del investigado) con `GET /cumplimiento/usuarios/{id}/fraude`.
+- [ ] Si `CasoFraude.numero` se vuelve concurrido, reemplazar `Max+1` por una secuencia.

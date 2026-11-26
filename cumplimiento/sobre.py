@@ -17,6 +17,8 @@ CAMPOS_SOBRE = ('eventId', 'tipo', 'version', 'ocurridoEn', 'productor')
 
 USUARIO_RESTRINGIDO = 'UsuarioRestringido'
 RESTRICCION_LEVANTADA = 'RestriccionLevantada'
+ANOMALIA_DETECTADA = 'AnomaliaDetectada'
+CASO_FRAUDE_ACTUALIZADO = 'CasoFraudeActualizado'
 
 
 def iso(momento: datetime) -> str:
