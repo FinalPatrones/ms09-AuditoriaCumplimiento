@@ -2,6 +2,7 @@
 
 ## Hecho
 
+- [x] 27-nov · **Actividad del usuario investigado y reportes de auditoría (UI-OFC-03, UI-OFC-05, HU-51/52/53, RF-58, CU-35):** `GET /auditoria/usuarios/{id}/actividad?dias=` (métricas frente al promedio por usuario activo, serie diaria, órdenes con su último estado, anomalías, restricción y caso), `GET·POST /auditoria/reportes` y `GET /auditoria/reportes/{id}?formato=json|csv|pdf` (reporte guardado con huella SHA-256 e historial). Migración `0004_reportes_auditoria`. Rama `feat/ms09/auditoria/actividad-usuario-y-reportes`. Apunte `2026-11-27-actividad-y-reportes.md`.
 - [x] 10-nov · Registro inmutable de eventos en db06 encadenado por hash (S5-03, AUD-158).
 - [x] 12-nov · Restricción manual y publicación de `UsuarioRestringido` / `RestriccionLevantada` por outbox (S5-16).
 - [x] 14-nov · Filtros de `/auditoria/eventos` (usuario, orden, activo, tipo, estado, periodo) y `GET /auditoria/ordenes/{id}/traza`; el administrador consulta con datos personales enmascarados (S6-06, AUD-172).
@@ -30,6 +31,7 @@
 
 ## Pendiente
 
+- [ ] Si ms04 llega a retener órdenes durante una restricción, mostrarlas en la ficha y elegir al levantar si se reanudan o se cancelan.
 - [ ] ms08: avisar a los oficiales de cumplimiento con `AnomaliaDetectada` (hoy solo la ven en la pantalla de alertas).
 - [ ] `GET /auditoria/usuarios/{id}/actividad` y reportes de auditoría (`/auditoria/reportes`).
 - [ ] Documentación OpenAPI generada desde el código en `/docs/` (regla §10): ms09 aún no la publica.

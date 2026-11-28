@@ -233,3 +233,28 @@ class AccionCaso(models.Model):
 
     def __str__(self):
         return f'{self.tipo} en el caso {self.caso_id}'
+
+
+class ReporteAuditoria(models.Model):
+    """Reporte de auditoría generado por el oficial de cumplimiento o el administrador
+    (27-nov, HU-52, RF-58, CU-35). El contenido se calcula una vez y se guarda tal cual:
+    descargarlo otra vez (JSON, CSV o PDF) entrega lo mismo que se vio al generarlo, y la
+    ``huella`` (SHA-256 del contenido) permite comprobar que nadie lo cambió."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    numero = models.PositiveIntegerField(unique=True)
+    generado_por = models.UUIDField()
+    generado_roles = models.CharField(max_length=120, blank=True, default='')
+    generado_en = models.DateTimeField()
+    desde = models.DateTimeField()
+    hasta = models.DateTimeField()
+    usuario_id = models.UUIDField(null=True, blank=True, db_index=True)
+    contenido = models.JSONField()
+    huella = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = 'reporte_auditoria'
+        ordering = ['-generado_en', '-numero']
+
+    def __str__(self):
+        return f'Reporte {self.numero} ({self.generado_en:%Y-%m-%d %H:%M})'
