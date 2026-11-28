@@ -24,6 +24,10 @@
     {
       "key": "caso",
       "value": ""
+    },
+    {
+      "key": "reporte",
+      "value": ""
     }
   ],
   "item": [
@@ -798,6 +802,283 @@
               "pm.test('solo el caso confirmado', () => { pm.response.to.have.status(200); pm.expect(d.casos.map(c => c.estado)).to.eql(['CONFIRMADO']); pm.expect(d.porEstado.CONFIRMADO).to.eql(1); pm.expect(d.porEstado.ABIERTO).to.eql(1); });"
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "Ficha del usuario y reportes de auditoría (UI-OFC-03, UI-OFC-05)",
+      "item": [
+        {
+          "name": "Actividad del usuario de la ráfaga frente al promedio",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auditoria/usuarios/55555555-5555-4555-8555-555555555555/actividad?dias=7",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const d = pm.response.json();",
+                  "pm.test('200 con métricas, promedio y factores', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(d.periodo.dias).to.eql(7);",
+                  "  pm.expect(d.usuario.ordenes).to.be.at.least(10);",
+                  "  pm.expect(d.usuariosActivos).to.be.at.least(1);",
+                  "  pm.expect(d.serie).to.have.lengthOf(7);",
+                  "  pm.expect(d).to.have.property('factores');",
+                  "});",
+                  "pm.test('trae sus anomalías', () => pm.expect(d.anomalias.total).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actividad con días fuera de rango → 400",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auditoria/usuarios/55555555-5555-4555-8555-555555555555/actividad?dias=0",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Generar reporte de la plataforma (oficial)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auditoria/reportes",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const r = pm.response.json();",
+                  "pm.test('201 con resumen, comparación y anomalías', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(r.numero).to.be.at.least(1);",
+                  "  pm.expect(r.contenido.resumen.ordenes).to.be.at.least(10);",
+                  "  pm.expect(r.contenido.comparacion.destacados).to.be.an('array');",
+                  "  pm.expect(r.contenido.anomalias.total).to.be.at.least(1);",
+                  "  pm.expect(r.huella).to.have.lengthOf(64);",
+                  "});",
+                  "pm.collectionVariables.set('reporte', r.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reporte con periodo inválido → 400",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auditoria/reportes",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"hasta\": \"2999-01-01\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('400 con campos', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().campos).to.have.property('hasta'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "La junta no genera reportes → 403",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auditoria/reportes",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "77777777-7777-4777-8777-777777777777"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "JUNTA_DIRECTIVA"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Historial de reportes",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auditoria/reportes",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const h = pm.response.json();",
+                  "pm.test('el último generado va primero, con quién lo generó', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(h.reportes[0].id).to.eql(pm.collectionVariables.get('reporte'));",
+                  "  pm.expect(h.reportes[0].generadoPor).to.eql('33333333-3333-4333-8333-333333333333');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Descargar el reporte en CSV",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auditoria/reportes/{{reporte}}?formato=csv",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('CSV para Excel con la huella', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+                  "  pm.expect(pm.response.headers.get('X-Huella-Reporte')).to.have.lengthOf(64);",
+                  "  pm.expect(pm.response.text()).to.include('Resumen de actividad');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Descargar el reporte en PDF",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auditoria/reportes/{{reporte}}?formato=pdf",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "33333333-3333-4333-8333-333333333333"
+              },
+              {
+                "key": "X-Usuario-Roles",
+                "value": "OFICIAL_CUMPLIMIENTO"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('PDF', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.eql('application/pdf');",
+                  "  pm.expect(pm.response.text().startsWith('%PDF-1.4')).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     }
