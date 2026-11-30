@@ -201,6 +201,41 @@ class ReportesTests(TestCase):
         self.assertEqual(contenido['comparacion']['factores']['ordenes'], 2.4)
         self.assertEqual(contenido['comparacion']['destacados'], [])
 
+    def test_reporte_por_cedula(self, cedula_de):
+        with mock.patch('cumplimiento.casos.usuarios_con_cedula', return_value=[uuid.UUID(USUARIO)]) as buscar:
+            r = self.generar({'cedula': ' 1012345678 '})
+        self.assertEqual(r.status_code, 201, r.content)
+        buscar.assert_called_once_with('1012345678')
+        cedula_de.assert_not_called()  # la cédula ya se conoce: no se vuelve a pedir a ms01
+        self.assertEqual(r.json()['contenido']['usuario'], {'usuarioId': USUARIO, 'numeroDocumento': '1012345678'})
+        self.assertEqual(r.json()['usuario']['usuarioId'], USUARIO)
+        # Con cédula y usuario a la vez, deben coincidir.
+        with mock.patch('cumplimiento.casos.usuarios_con_cedula', return_value=[uuid.UUID(USUARIO)]):
+            self.assertEqual(self.generar({'cedula': '1012345678', 'usuarioId': USUARIO}).status_code, 201)
+
+    def test_cedula_que_no_sirve(self, _cedula):
+        casos_cedula = [
+            ({'cedula': '1*2'}, [], 'de 4 a 20 letras o números'),
+            ({'cedula': '999999'}, [], 'no hay un usuario con esa cédula'),
+            ({'cedula': '1012345678', 'usuarioId': OTRO}, [uuid.UUID(USUARIO)], 'no corresponde al usuario indicado'),
+            ({'cedula': '1012345678'}, [uuid.UUID(USUARIO), uuid.UUID(OTRO)], 'varios usuarios tienen esa cédula'),
+        ]
+        for cuerpo, encontrados, motivo in casos_cedula:
+            with mock.patch('cumplimiento.casos.usuarios_con_cedula', return_value=encontrados):
+                r = self.generar(cuerpo)
+            self.assertEqual((r.status_code, r.json()['error']), (400, 'DATOS_INVALIDOS'), cuerpo)
+            self.assertIn(motivo, r.json()['campos']['cedula'])
+        self.assertEqual(ReporteAuditoria.objects.count(), 0)
+
+    def test_cedula_guardada_en_un_caso_de_fraude(self, _cedula):
+        # ms01/db06 no lo encuentran, pero un caso de fraude tiene guardada esa cédula.
+        CasoFraude.objects.update(numero_documento='77777777')
+        usuario = str(CasoFraude.objects.get().usuario_id)
+        with mock.patch('cumplimiento.casos.usuarios_con_cedula', return_value=[]):
+            r = self.generar({'cedula': '77777777'})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()['usuario']['usuarioId'], usuario)
+
     def test_historial_y_descargas(self, _cedula):
         primero = self.generar({}).json()
         self.generar({'usuarioId': OTRO}, 'ADMINISTRADOR', ADMIN)
