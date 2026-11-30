@@ -2,6 +2,12 @@
 
 ## Hecho
 
+- [x] 30-nov · **Reportes de auditoría (UI-OFC-05): filtro por cédula y PDF con el formato de los informes.** `POST /auditoria/reportes` acepta `cedula` (4 a 20 letras o números): el reporte es del usuario que la tiene. Se busca como en el filtro por cédula de alertas y casos (`casos.usuarios_con_cedula`: usuarios recientes de db06 resueltos en ms01), más los casos de fraude con esa cédula guardada. 400 `DATOS_INVALIDOS` en `campos.cedula` si no hay usuario, si no coincide con `usuarioId` o si varios la tienen. Con la cédula ya conocida no se vuelve a pedir a ms01.
+  - **PDF:** el frontend lo arma en el navegador con jsPDF y el andamiaje de los informes del inversionista (`compartido/informe-pdf.ts`: portada, indicadores, tablas y pie numerado) a partir del `contenido` guardado, así que las cifras son las mismas que respalda la huella. `GET /auditoria/reportes/{id}?formato=pdf` se conserva por compatibilidad, pero la pantalla ya no lo usa.
+  - Frontend: campo "Cédula", sin el texto de ayuda del UUID, errores de cédula junto al campo; `paginas/cumplimiento/reporte-auditoria-pdf.ts` y `numerarInformePdf` con encabezado configurable.
+  - Limitación: la cédula solo encuentra usuarios que aparecen en la cadena de auditoría reciente (`MS09_CEDULA_BUSQUEDA_MAXIMA`) o en un caso de fraude, porque ms01 no ofrece búsqueda por documento.
+  - Pruebas: `test_reportes.py` (por cédula, cédula + usuario, formato, sin usuario, no coincide, varios, cédula guardada en un caso). Ruff + Pylint 10/10, 226 pruebas.
+
 - [x] 30-nov · **Nombre del usuario en el detalle del caso de fraude (UI-OFC-08).** `GET /cumplimiento/casos-fraude/{id}` (y las respuestas con el detalle de `POST /casos-fraude` y `POST /casos-fraude/{id}/acciones`) agrega `nombre` (nombre + apellido) para que el oficial, el administrador y la junta identifiquen a la persona investigada. El frontend lo muestra debajo de la cédula ("No registrado" si falta).
   - **Excepción acotada a S7-06:** el nombre sale **solo en el detalle del caso**; no va en la lista de casos, ni en alertas, ni en la búsqueda o traza de auditoría (siguen mostrando solo la cédula). No se guarda en db06 ni viaja por eventos.
   - `auditoria/identidad_ms01.py`: nueva `obtener_identidad` (cédula + nombre desde `identidad.nombre`/`identidad.apellido` de `GET /interno/usuarios/{id}/datos-broker`); `obtener_cedula` se apoya en ella y **nunca** devuelve el nombre. `cumplimiento/casos.nombre_de()` y `vistas_casos.caso_json(detalle=True)`. Tolerante a fallos: si ms01 no responde, `nombre: null`.

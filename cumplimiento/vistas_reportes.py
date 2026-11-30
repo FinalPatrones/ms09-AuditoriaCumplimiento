@@ -7,11 +7,14 @@ inf01 publica ``/api/auditoria/*`` → ``/auditoria/*`` con ``X-Usuario-Id`` y
   promedio de la plataforma, serie diaria, órdenes con su último estado, anomalías,
   restricción vigente y caso de fraude (UI-OFC-03, HU-51, HU-53).
 - ``GET  /auditoria/reportes?limite&pagina``: historial (quién generó cada reporte y cuándo).
-- ``POST /auditoria/reportes`` ``{desde?, hasta?, usuarioId?}``: genera y guarda un reporte
-  (UI-OFC-05, HU-52, RF-58, CU-35).
+- ``POST /auditoria/reportes`` ``{desde?, hasta?, usuarioId?, cedula?}``: genera y guarda un
+  reporte (UI-OFC-05, HU-52, RF-58, CU-35). Con ``cedula`` el reporte es del usuario que la
+  tiene; si no hay ninguno, si no coincide con ``usuarioId`` o si hay varios: 400 en
+  ``campos.cedula``.
 - ``GET  /auditoria/reportes/{id}?formato=json|csv|pdf``: el reporte o su descarga.
 """
 
+import re
 import uuid
 
 from django.core.paginator import EmptyPage, Paginator
@@ -23,10 +26,11 @@ from django.views.decorators.http import require_GET, require_http_methods
 from auditoria.views import almacen
 
 from . import actividad, casos, reportes
-from .models import ReporteAuditoria
+from .models import CasoFraude, ReporteAuditoria
 from .vistas_anomalias import ADMINISTRADOR, OFICIAL, _cuerpo, _error, con_roles
 
 LIMITE_DEFECTO, LIMITE_MAXIMO = 20, 100
+CEDULA = re.compile(r'[0-9A-Za-z-]{4,20}')
 FORMATOS = {
     'csv': ('text/csv; charset=utf-8', 'csv', reportes.a_csv),
     'pdf': ('application/pdf', 'pdf', reportes.a_pdf),
@@ -75,6 +79,18 @@ def lista_reportes(request):
     return JsonResponse({'reportes': filas, 'total': paginas.count, 'pagina': numero, 'limite': limite})
 
 
+def _usuarios_de_cedula(cedula: str) -> list[uuid.UUID]:
+    """Usuarios con esa cédula: los de la cadena de auditoría resueltos en ms01 y, como en
+    el filtro de casos, los de un caso de fraude que la tenga guardada. Sin repetir."""
+    encontrados = list(casos.usuarios_con_cedula(cedula))
+    encontrados += CasoFraude.objects.filter(numero_documento=cedula).values_list('usuario_id', flat=True)
+    return list(dict.fromkeys(encontrados))
+
+
+def _error_cedula(motivo: str) -> JsonResponse:
+    return _error(400, 'DATOS_INVALIDOS', 'Revise los datos del reporte.', campos={'cedula': motivo})
+
+
 def _generar(request):
     cuerpo = _cuerpo(request)
     if cuerpo is None:
@@ -84,7 +100,21 @@ def _generar(request):
         periodo, usuario = reportes.leer_parametros(cuerpo, ahora.date())
     except reportes.DatosInvalidos as exc:
         return _error(400, 'DATOS_INVALIDOS', 'Revise los datos del reporte.', campos=exc.campos)
-    cedula = casos.cedula_de(usuario) if usuario else ''
+    # Con cédula, el reporte es del usuario que la tiene (ms01 no busca por documento).
+    cedula = str(cuerpo.get('cedula') or '').strip()
+    if cedula:
+        if not CEDULA.fullmatch(cedula):
+            return _error_cedula('de 4 a 20 letras o números')
+        candidatos = _usuarios_de_cedula(cedula)
+        if not candidatos:
+            return _error_cedula('no hay un usuario con esa cédula')
+        if usuario and usuario not in candidatos:
+            return _error_cedula('no corresponde al usuario indicado')
+        if not usuario and len(candidatos) > 1:
+            return _error_cedula('varios usuarios tienen esa cédula; indique el usuario')
+        usuario = usuario or candidatos[0]
+    elif usuario:
+        cedula = casos.cedula_de(usuario)
     nuevo = reportes.generar(periodo, usuario, request.actor_id, request.roles, ahora, cedula)
     return JsonResponse(reportes.detalle_json(nuevo), status=201)
 
