@@ -147,7 +147,7 @@ Un caso agrupa las anomalías de un usuario y lleva su investigación. Tablas `c
   "restriccion": { "origen": "FRAUDE", "horas": null, "venceEn": null, "vigente": true, "…": "…" } }
 ```
 
-El detalle agrega `anomalias` (como en `/cumplimiento/alertas`), `historial` (`{ id, tipo, actorId, actorRoles, sistema, estadoAnterior, estadoNuevo, detalle, anomaliaId, eventoId, creadaEn }`) y `puedeGestionar`.
+El detalle agrega `nombre` (nombre y apellido del usuario, resueltos en ms01 con `GET /interno/usuarios/{id}/datos-broker` como la cédula; `null` si ms01 no responde o no lo tiene; no va en la lista ni se guarda), `anomalias` (como en `/cumplimiento/alertas`), `historial` (`{ id, tipo, actorId, actorRoles, sistema, estadoAnterior, estadoNuevo, detalle, anomaliaId, eventoId, creadaEn }`) y `puedeGestionar`.
 
 **`POST /cumplimiento/casos-fraude`** `{ "usuarioId": "uuid", "resumen": "5–500", "anomalias": ["uuid"]? }` → 201 con el detalle · 400 `DATOS_INVALIDOS` · 409 `CASO_ACTIVO_EXISTE` con `casoId`.
 

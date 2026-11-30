@@ -161,6 +161,15 @@ class CedulaTests(TestCase):
         with mock.patch('auditoria.identidad_ms01.obtener_cedula', return_value=None):
             self.assertEqual(casos.cedula_de(uuid.UUID(USUARIO)), '')
 
+    def test_lee_el_nombre_de_ms01(self):
+        with mock.patch('auditoria.identidad_ms01.obtener_identidad',
+                        return_value={'numeroDocumento': '1012345678', 'nombre': 'Ana Pérez'}):
+            self.assertEqual(casos.nombre_de(uuid.UUID(USUARIO)), 'Ana Pérez')
+        with mock.patch('auditoria.identidad_ms01.obtener_identidad', return_value={'numeroDocumento': '1'}):
+            self.assertEqual(casos.nombre_de(uuid.UUID(USUARIO)), '')
+        with mock.patch('auditoria.identidad_ms01.obtener_identidad', return_value=None):
+            self.assertEqual(casos.nombre_de(uuid.UUID(USUARIO)), '')
+
     def test_resolutor_cachea_por_usuario(self):
         with mock.patch('cumplimiento.casos.cedula_de', return_value='1012345678') as cedula_de:
             resolutor = casos.ResolutorCedulas()

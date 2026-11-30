@@ -35,37 +35,61 @@ def _es_uuid(valor) -> bool:
     return True
 
 
-def obtener_cedula(usuario_id: str, http=None) -> dict | None:
-    """Cédula del usuario desde ms01, o ``None`` si no se pudo obtener.
+def _texto(valor) -> str:
+    return valor.strip() if isinstance(valor, str) else ''
 
-    Devuelve ``{'tipoDocumento': 'CC', 'numeroDocumento': '1012345678'}`` o ``None``.
+
+def obtener_identidad(usuario_id: str, http=None) -> dict | None:
+    """Cédula y nombre del usuario desde ms01, o ``None`` si no se pudo obtener.
+
+    Devuelve ``{'tipoDocumento': 'CC', 'numeroDocumento': '1012345678', 'nombre': 'Ana Gómez'}``
+    con solo las claves que ms01 trajo, o ``None`` si no trajo ni cédula ni nombre.
+    El nombre (``nombre`` + ``apellido``) solo lo usa el detalle de un caso de fraude; el
+    registro de auditoría sigue mostrando únicamente la cédula (``obtener_cedula``).
     No propaga excepciones: cualquier fallo (red, timeout, 404, 5xx, cuerpo inválido) se
-    registra como aviso y se traduce a ``None`` para no tumbar la consulta de auditoría.
+    registra como aviso y se traduce a ``None`` para no tumbar la consulta.
     """
     if not _es_uuid(usuario_id):
         return None
     try:
         respuesta = (http or httpx).get(_url(usuario_id), timeout=settings.MS01_TIMEOUT_SEGUNDOS)
     except httpx.HTTPError as exc:
-        log.warning('ms01 no respondió al resolver la cédula (%s)', type(exc).__name__)
+        log.warning('ms01 no respondió al resolver la identidad (%s)', type(exc).__name__)
         return None
     if respuesta.status_code == 404:
         return None  # el usuario no tiene datos de bróker todavía
     if not respuesta.is_success:
-        log.warning('ms01 respondió %s al resolver la cédula', respuesta.status_code)
+        log.warning('ms01 respondió %s al resolver la identidad', respuesta.status_code)
         return None
     try:
         identidad = (respuesta.json() or {}).get('identidad') or {}
-    except ValueError:
-        log.warning('ms01 devolvió un cuerpo no JSON al resolver la cédula')
+    except (ValueError, AttributeError):
+        log.warning('ms01 devolvió un cuerpo inválido al resolver la identidad')
         return None
-    numero = identidad.get('numeroDocumento')
-    if not isinstance(numero, str) or not numero.strip():
+    if not isinstance(identidad, dict):
         return None
-    tipo = identidad.get('tipoDocumento')
-    cedula = {'numeroDocumento': numero.strip()}
-    if isinstance(tipo, str) and tipo.strip():
-        cedula['tipoDocumento'] = tipo.strip()
+    datos = {}
+    if numero := _texto(identidad.get('numeroDocumento')):
+        datos['numeroDocumento'] = numero
+        if tipo := _texto(identidad.get('tipoDocumento')):
+            datos['tipoDocumento'] = tipo
+    if nombre := ' '.join(p for p in (_texto(identidad.get('nombre')), _texto(identidad.get('apellido'))) if p):
+        datos['nombre'] = nombre
+    return datos or None
+
+
+def obtener_cedula(usuario_id: str, http=None) -> dict | None:
+    """Cédula del usuario desde ms01, o ``None`` si no se pudo obtener.
+
+    Devuelve ``{'tipoDocumento': 'CC', 'numeroDocumento': '1012345678'}`` o ``None``.
+    Nunca incluye el nombre: es lo que muestra el registro de auditoría (S7-06).
+    """
+    datos = obtener_identidad(usuario_id, http=http) or {}
+    if 'numeroDocumento' not in datos:
+        return None
+    cedula = {'numeroDocumento': datos['numeroDocumento']}
+    if 'tipoDocumento' in datos:
+        cedula['tipoDocumento'] = datos['tipoDocumento']
     return cedula
 
 

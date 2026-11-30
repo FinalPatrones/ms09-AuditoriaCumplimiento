@@ -81,6 +81,18 @@ def cedula_de(usuario_id: uuid.UUID) -> str:
     return (datos or {}).get('numeroDocumento', '')[:30] if datos else ''
 
 
+def nombre_de(usuario_id: uuid.UUID) -> str:
+    """Nombre completo del usuario (``nombre`` + ``apellido``) pedido a ms01, o ``''``.
+
+    Misma fuente que la cédula (``GET /interno/usuarios/{id}/datos-broker``). Solo lo
+    muestra el detalle de un caso de fraude, para que el oficial, el administrador y la
+    junta identifiquen a la persona investigada; no se guarda ni viaja por los eventos."""
+    # pylint: disable-next=import-outside-toplevel  # evita el ciclo con auditoria al cargar
+    from auditoria.identidad_ms01 import obtener_identidad
+    datos = obtener_identidad(str(usuario_id))
+    return (datos or {}).get('nombre', '')
+
+
 class ResolutorCedulas:
     """Resuelve cédulas por ``usuario_id`` sin repetir el trabajo en una misma petición.
 

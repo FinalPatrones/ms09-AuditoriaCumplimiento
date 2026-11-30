@@ -18,7 +18,8 @@ Endpoints:
 - ``GET  /cumplimiento/usuarios/{id}/fraude``: si el usuario está marcado como fraudulento
   y su caso activo, para la ficha del usuario.
 
-Del usuario solo se muestra la cédula (S7-06).
+Del usuario se muestra la cédula (S7-06) y, solo en el detalle de un caso, su nombre
+completo (ambos resueltos en ms01 al consultar; el nombre no se guarda en db06).
 """
 
 import uuid
@@ -92,7 +93,9 @@ def caso_json(c: CasoFraude, detalle: bool = False,
         'transiciones': list(casos.TRANSICIONES[c.estado]),
     }
     if detalle:
-        anomalias = c.anomalias.select_related('restriccion').order_by('-detectada_en')
+        # El nombre solo va en el detalle (una llamada a ms01 por caso, no por fila de la lista).
+        datos['nombre'] = casos.nombre_de(c.usuario_id) or None
+        anomalias =c.anomalias.select_related('restriccion').order_by('-detectada_en')
         datos['anomalias'] = [anomalia_json(a, cedulas) for a in anomalias]
         datos['totalAnomalias'] = len(datos['anomalias'])
         datos['historial'] = [accion_json(a) for a in c.acciones.all()]
