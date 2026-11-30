@@ -4,7 +4,7 @@ import httpx
 import respx
 from django.test import SimpleTestCase, override_settings
 
-from auditoria.identidad_ms01 import ResolutorCedulas, obtener_cedula
+from auditoria.identidad_ms01 import ResolutorCedulas, obtener_cedula, obtener_identidad
 
 MS01 = 'http://ms01-prueba:8080'
 ANA = '11111111-1111-4111-8111-111111111111'
@@ -55,6 +55,36 @@ class ObtenerCedulaTests(SimpleTestCase):
         # Sin respx activo: si intentara llamar, fallaría. Debe cortar antes por el id inválido.
         self.assertIsNone(obtener_cedula('no-es-uuid'))
         self.assertIsNone(obtener_cedula(''))
+
+
+@override_settings(MS01_URL=MS01, MS01_TIMEOUT_SEGUNDOS=1)
+class ObtenerIdentidadTests(SimpleTestCase):
+    @respx.mock
+    def test_devuelve_cedula_y_nombre_completo(self):
+        respx.get(RUTA).mock(return_value=httpx.Response(200, json=DATOS))
+        self.assertEqual(obtener_identidad(ANA), {
+            'tipoDocumento': 'CC', 'numeroDocumento': '1012345678', 'nombre': 'Ana Pérez'})
+
+    @respx.mock
+    def test_la_cedula_nunca_trae_el_nombre(self):
+        respx.get(RUTA).mock(return_value=httpx.Response(200, json=DATOS))
+        self.assertNotIn('nombre', obtener_cedula(ANA))
+
+    @respx.mock
+    def test_solo_nombre_sin_apellido_ni_cedula(self):
+        respx.get(RUTA).mock(return_value=httpx.Response(200, json={'identidad': {'nombre': ' Ana '}}))
+        self.assertEqual(obtener_identidad(ANA), {'nombre': 'Ana'})
+        self.assertIsNone(obtener_cedula(ANA))
+
+    @respx.mock
+    def test_sin_datos_devuelve_none(self):
+        respx.get(RUTA).mock(return_value=httpx.Response(200, json={'identidad': {}}))
+        self.assertIsNone(obtener_identidad(ANA))
+
+    @respx.mock
+    def test_fallo_de_ms01_devuelve_none(self):
+        respx.get(RUTA).mock(return_value=httpx.Response(503))
+        self.assertIsNone(obtener_identidad(ANA))
 
 
 @override_settings(MS01_URL=MS01, MS01_TIMEOUT_SEGUNDOS=1)

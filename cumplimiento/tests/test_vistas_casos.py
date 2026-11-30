@@ -26,6 +26,9 @@ def h(roles, usuario=str(OFICIAL)):
 class CasosApiTests(TestCase):
     def setUp(self):
         self.anomalia = anomalia()
+        nombre = mock.patch('cumplimiento.casos.nombre_de', return_value='Ana Pérez')
+        self.nombre_de = nombre.start()
+        self.addCleanup(nombre.stop)
 
     def post(self, ruta, cuerpo, roles='OFICIAL_CUMPLIMIENTO'):
         return self.client.post(ruta, json.dumps(cuerpo), content_type='application/json', **h(roles))
@@ -53,6 +56,20 @@ class CasosApiTests(TestCase):
         # Abrir otro para el mismo usuario: 409.
         r = self.post('/cumplimiento/casos-fraude', {'usuarioId': USUARIO, 'resumen': 'Otra vez'})
         self.assertEqual((r.status_code, r.json()['casoId']), (409, caso['id']))
+
+    def test_el_nombre_sale_solo_en_el_detalle(self, _cedula):
+        caso = self.abrir()
+        self.assertEqual(caso['nombre'], 'Ana Pérez')
+        for roles, usuario in (('OFICIAL_CUMPLIMIENTO', str(OFICIAL)), ('ADMINISTRADOR', ADMIN),
+                               ('JUNTA_DIRECTIVA', JUNTA)):
+            detalle = self.client.get(f'/cumplimiento/casos-fraude/{caso["id"]}', **h(roles, usuario)).json()
+            self.assertEqual(detalle['nombre'], 'Ana Pérez', roles)
+        lista = self.client.get('/cumplimiento/casos-fraude', **h('OFICIAL_CUMPLIMIENTO')).json()
+        self.assertNotIn('nombre', lista['casos'][0])
+        # Sin nombre en ms01 (no responde o no lo tiene): null, el detalle se muestra igual.
+        self.nombre_de.return_value = ''
+        detalle = self.client.get(f'/cumplimiento/casos-fraude/{caso["id"]}', **h('OFICIAL_CUMPLIMIENTO')).json()
+        self.assertIsNone(detalle['nombre'])
 
     def test_caso_viejo_sin_cedula_la_resuelve_al_consultar(self, _cedula):
         # Caso abierto antes de resolver contra ms01: columna numero_documento vacía.

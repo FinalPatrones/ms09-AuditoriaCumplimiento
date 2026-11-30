@@ -2,6 +2,12 @@
 
 ## Hecho
 
+- [x] 30-nov · **Nombre del usuario en el detalle del caso de fraude (UI-OFC-08).** `GET /cumplimiento/casos-fraude/{id}` (y las respuestas con el detalle de `POST /casos-fraude` y `POST /casos-fraude/{id}/acciones`) agrega `nombre` (nombre + apellido) para que el oficial, el administrador y la junta identifiquen a la persona investigada. El frontend lo muestra debajo de la cédula ("No registrado" si falta).
+  - **Excepción acotada a S7-06:** el nombre sale **solo en el detalle del caso**; no va en la lista de casos, ni en alertas, ni en la búsqueda o traza de auditoría (siguen mostrando solo la cédula). No se guarda en db06 ni viaja por eventos.
+  - `auditoria/identidad_ms01.py`: nueva `obtener_identidad` (cédula + nombre desde `identidad.nombre`/`identidad.apellido` de `GET /interno/usuarios/{id}/datos-broker`); `obtener_cedula` se apoya en ella y **nunca** devuelve el nombre. `cumplimiento/casos.nombre_de()` y `vistas_casos.caso_json(detalle=True)`. Tolerante a fallos: si ms01 no responde, `nombre: null`.
+  - **No se modificó ms01:** el endpoint interno ya devolvía nombre y apellido. Frontend: `CasoFraude.nombre`, `caso-fraude.ts`, i18n `casosFraude.nombre`/`sinNombre`.
+  - Pruebas: `test_identidad_ms01.py` (identidad completa, la cédula no trae el nombre, solo nombre, sin datos, ms01 caído), `test_casos.py` (`nombre_de`) y `test_vistas_casos.py` (nombre en el detalle para los tres roles, no en la lista, `null` sin datos). Ruff + Pylint 10/10, 223 pruebas.
+
 - [x] 27-nov · **Actividad del usuario investigado y reportes de auditoría (UI-OFC-03, UI-OFC-05, HU-51/52/53, RF-58, CU-35):** `GET /auditoria/usuarios/{id}/actividad?dias=` (métricas frente al promedio por usuario activo, serie diaria, órdenes con su último estado, anomalías, restricción y caso), `GET·POST /auditoria/reportes` y `GET /auditoria/reportes/{id}?formato=json|csv|pdf` (reporte guardado con huella SHA-256 e historial). Migración `0004_reportes_auditoria`. Rama `feat/ms09/auditoria/actividad-usuario-y-reportes`. Apunte `2026-11-27-actividad-y-reportes.md`.
 - [x] 10-nov · Registro inmutable de eventos en db06 encadenado por hash (S5-03, AUD-158).
 - [x] 12-nov · Restricción manual y publicación de `UsuarioRestringido` / `RestriccionLevantada` por outbox (S5-16).
